@@ -59,18 +59,23 @@ export class TerrainLayer {
     this.cache = new Map();
   }
 
-  getCanvas(seed, themeKey) {
-    const key = `${seed}:${themeKey}`;
-    if (this.cache.has(key)) return this.cache.get(key);
+  // Renders the chart at `pxScale` device pixels per world unit, so it blits 1:1 onto a
+  // HiDPI canvas instead of being upscaled. Keeps only the most recent few variants.
+  getCanvas(seed, themeKey, pxScale = 1) {
+    const s = Math.round(pxScale * 1000) / 1000;
+    const key = `${seed}:${themeKey}:${s}`;
+    const hit = this.cache.get(key);
+    if (hit) return hit;
 
     const canvas = document.createElement('canvas');
-    canvas.width = WORLD.width;
-    canvas.height = WORLD.height;
+    canvas.width = Math.ceil(WORLD.width * s);
+    canvas.height = Math.ceil(WORLD.height * s);
     const ctx = canvas.getContext('2d');
-    const palette = THEMES[themeKey];
+    ctx.scale(s, s);
+    this.renderMap(ctx, seed, THEMES[themeKey]);
 
-    this.renderMap(ctx, seed, palette);
     this.cache.set(key, canvas);
+    if (this.cache.size > 4) this.cache.delete(this.cache.keys().next().value);
     return canvas;
   }
 

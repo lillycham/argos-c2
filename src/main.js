@@ -11,7 +11,7 @@ const audio = new TacticalAudio();
 const sim = new Simulation(audio);
 const canvas = document.getElementById('tactical-canvas');
 const viewport = document.getElementById('viewport');
-const renderer = new TacticalRenderer(canvas);
+const renderer = new TacticalRenderer(canvas, document.getElementById('static-canvas'));
 
 const uiState = {
   theme: 'day',

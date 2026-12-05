@@ -26,7 +26,7 @@
   --cyber-soft: rgba(107, 33, 168, 0.10);
   --hijacked: #0B7A75;
   --ok: #137A4B;
-  --overlay-scrim: rgba(241, 241, 236, 0.44);
+  --overlay-scrim: rgba(241, 241, 236, 0.62);
   --btn-primary-bg: #111316;
   --btn-primary-ink: #F9F9F5;
 }
@@ -51,7 +51,7 @@
   --cyber-soft: rgba(192, 132, 252, 0.14);
   --hijacked: #2DD4BF;
   --ok: #34D399;
-  --overlay-scrim: rgba(9, 12, 16, 0.48);
+  --overlay-scrim: rgba(9, 12, 16, 0.64);
   --btn-primary-bg: #EBF0F6;
   --btn-primary-ink: #090C10;
 }
@@ -694,7 +694,16 @@ html, body {
   cursor: crosshair;
 }
 
+#static-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
 #tactical-canvas {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;
@@ -1181,7 +1190,6 @@ html, body {
   place-items: center;
   padding: 20px;
   background: var(--overlay-scrim);
-  backdrop-filter: blur(2px);
   z-index: 30;
 }
 

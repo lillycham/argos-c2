@@ -4,9 +4,15 @@ import { WORLD, THEMES, TOOLS, RELAY_RETROFITS, FLIGHT_ROES } from './config.js'
 import { TerrainLayer } from './terrain.js';
 
 export class TacticalRenderer {
-  constructor(canvas) {
+  constructor(canvas, staticCanvas = null) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+    // Static layer under the main canvas: background, terrain chart and fixed sensor domes.
+    // Redrawn only when its signature changes, not every frame.
+    this.staticCanvas = staticCanvas;
+    this.staticCtx = staticCanvas ? staticCanvas.getContext('2d') : null;
+    this.staticKey = null;
+    this.staticShake = '';
     this.terrain = new TerrainLayer();
     this.theme = 'day';
     this.scale = 1;
@@ -15,6 +21,7 @@ export class TacticalRenderer {
     this.viewW = 1;
     this.viewH = 1;
     this.dpr = 1;
+    this.sweepGradients = new Map();
   }
 
   setTheme(theme) {
@@ -25,14 +32,22 @@ export class TacticalRenderer {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.viewW = Math.max(1, width);
     this.viewH = Math.max(1, height);
-    this.canvas.width = Math.round(this.viewW * this.dpr);
-    this.canvas.height = Math.round(this.viewH * this.dpr);
+    const pxW = Math.round(this.viewW * this.dpr);
+    const pxH = Math.round(this.viewH * this.dpr);
+    this.canvas.width = pxW;
+    this.canvas.height = pxH;
+    if (this.staticCanvas) {
+      this.staticCanvas.width = pxW;
+      this.staticCanvas.height = pxH;
+    }
 
     const sx = this.viewW / WORLD.width;
     const sy = this.viewH / WORLD.height;
     this.scale = Math.min(sx, sy);
-    this.offsetX = (this.viewW - WORLD.width * this.scale) * 0.5;
-    this.offsetY = (this.viewH - WORLD.height * this.scale) * 0.5;
+    // Snap the world origin to whole device pixels so the terrain blits without resampling.
+    this.offsetX = Math.round((this.viewW - WORLD.width * this.scale) * 0.5 * this.dpr) / this.dpr;
+    this.offsetY = Math.round((this.viewH - WORLD.height * this.scale) * 0.5 * this.dpr) / this.dpr;
+    this.staticKey = null;
   }
 
   screenToWorld(sx, sy) {
@@ -49,20 +64,91 @@ export class TacticalRenderer {
     };
   }
 
-  render(sim, uiState) {
-    const ctx = this.ctx;
-    const P = THEMES[this.theme];
+  // Hub and relay sensor domes (fill + dashed ring). The radar sweep is drawn per frame.
+  sensorSources(sim) {
+    const out = [{ x: sim.hub.x, y: sim.hub.y, r: sim.hub.sensorRadius, ang: sim.hub.radarAngle, eccm: false, settled: true }];
+    for (const r of sim.relays) {
+      out.push({
+        x: r.x,
+        y: r.y,
+        r: r.sensorRadius * r.deployAnim,
+        ang: r.radarAngle,
+        eccm: r.retrofits.eccm,
+        settled: r.deployAnim >= 1,
+      });
+    }
+    return out;
+  }
 
-    ctx.save();
+  renderStatic(sim, sources) {
+    const ctx = this.staticCtx;
+    let key = `${this.theme}|${sim.scenario.seed}|${this.canvas.width}x${this.canvas.height}`;
+    for (const s of sources) key += `|${s.x},${s.y},${s.r.toFixed(1)},${s.eccm ? 1 : 0}`;
+    if (key === this.staticKey) return;
+    this.staticKey = key;
+
+    const P = THEMES[this.theme];
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = P.bg;
     ctx.fillRect(0, 0, this.viewW, this.viewH);
+    ctx.translate(this.offsetX, this.offsetY);
+    ctx.scale(this.scale, this.scale);
+
+    const mapCanvas = this.terrain.getCanvas(sim.scenario.seed, this.theme, this.scale * this.dpr);
+    ctx.drawImage(mapCanvas, 0, 0, mapCanvas.width / (this.scale * this.dpr), mapCanvas.height / (this.scale * this.dpr));
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, WORLD.width, WORLD.height);
+    ctx.clip();
+
+    ctx.strokeStyle = P.gridMajor;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, WORLD.width - 1, WORLD.height - 1);
+
+    ctx.fillStyle = P.sensorFill;
+    for (const s of sources) {
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const s of sources) {
+      ctx.beginPath();
+      ctx.setLineDash(s.eccm ? [6, 3] : [4, 5]);
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.strokeStyle = s.eccm ? P.mirrorStroke : P.sensorStroke;
+      ctx.lineWidth = s.eccm ? 1.25 : 1;
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  render(sim, uiState) {
+    const ctx = this.ctx;
+    const P = THEMES[this.theme];
+    const sources = this.sensorSources(sim);
 
     let shakeX = 0;
     let shakeY = 0;
     if (sim.screenShake > 0.1) {
       shakeX = (Math.random() - 0.5) * sim.screenShake;
       shakeY = (Math.random() - 0.5) * sim.screenShake;
+    }
+
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (this.staticCtx) {
+      this.renderStatic(sim, sources);
+      const shake = shakeX || shakeY ? `translate(${shakeX.toFixed(2)}px, ${shakeY.toFixed(2)}px)` : '';
+      if (shake !== this.staticShake) {
+        this.staticShake = shake;
+        this.staticCanvas.style.transform = shake;
+      }
+      ctx.clearRect(0, 0, this.viewW, this.viewH);
+    } else {
+      ctx.fillStyle = P.bg;
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
     }
 
     ctx.translate(this.offsetX + shakeX, this.offsetY + shakeY);
@@ -73,16 +159,16 @@ export class TacticalRenderer {
     ctx.rect(0, 0, WORLD.width, WORLD.height);
     ctx.clip();
 
-    // 1. Procedural Topographic Chart Cache
-    const mapCanvas = this.terrain.getCanvas(sim.scenario.seed, this.theme);
-    ctx.drawImage(mapCanvas, 0, 0);
+    if (!this.staticCtx) {
+      const mapCanvas = this.terrain.getCanvas(sim.scenario.seed, this.theme);
+      ctx.drawImage(mapCanvas, 0, 0);
+      ctx.strokeStyle = P.gridMajor;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(0.5, 0.5, WORLD.width - 1, WORLD.height - 1);
+    }
 
-    ctx.strokeStyle = P.gridMajor;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(0.5, 0.5, WORLD.width - 1, WORLD.height - 1);
-
-    // 2. Sensor Coverage Fields (Hub, Relays & Mobile V-03 Spectre ISR Domes)
-    this.drawSensorFields(ctx, sim, P);
+    // 2. Radar sweeps (domes live on the static layer) & Mobile V-03 Spectre ISR Domes
+    this.drawSensorFields(ctx, sim, P, sources, !this.staticCtx);
 
     // 3. Persistent Flight CAP Anchors & Sector Rings
     this.drawFlightAnchors(ctx, sim, uiState, P);
@@ -176,57 +262,68 @@ export class TacticalRenderer {
     ctx.restore();
   }
 
-  drawSensorFields(ctx, sim, P) {
-    const sources = [
-      { x: sim.hub.x, y: sim.hub.y, r: sim.hub.sensorRadius, ang: sim.hub.radarAngle, eccm: false },
-      ...sim.relays.map((r) => ({
-        x: r.x,
-        y: r.y,
-        r: r.sensorRadius * r.deployAnim,
-        ang: r.radarAngle,
-        eccm: r.retrofits.eccm,
-      })),
-    ];
-
-    for (const s of sources) {
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-      ctx.fillStyle = P.sensorFill;
-      ctx.fill();
-
-      const sweepSpan = 0.52;
-      const grad = ctx.createRadialGradient(s.x, s.y, 4, s.x, s.y, s.r);
+  sweepGradient(ctx, P, r, cacheable) {
+    const key = `${this.theme}:${r}`;
+    let grad = cacheable ? this.sweepGradients.get(key) : null;
+    if (!grad) {
+      grad = ctx.createRadialGradient(0, 0, 4, 0, 0, r);
       grad.addColorStop(0, P.radarSweep);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
+      if (cacheable) {
+        if (this.sweepGradients.size > 32) this.sweepGradients.clear();
+        this.sweepGradients.set(key, grad);
+      }
+    }
+    return grad;
+  }
+
+  drawSensorFields(ctx, sim, P, sources, withDomes) {
+    const sweepSpan = 0.52;
+    for (const s of sources) {
+      if (withDomes) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = P.sensorFill;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.setLineDash(s.eccm ? [6, 3] : [4, 5]);
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.strokeStyle = s.eccm ? P.mirrorStroke : P.sensorStroke;
+        ctx.lineWidth = s.eccm ? 1.25 : 1;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (s.r < 5) continue;
+
+      // Gradient is built around the origin so one cached object serves every frame.
+      ctx.save();
+      ctx.translate(s.x, s.y);
       ctx.beginPath();
-      ctx.moveTo(s.x, s.y);
-      ctx.arc(s.x, s.y, s.r, s.ang - sweepSpan, s.ang);
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, s.r, s.ang - sweepSpan, s.ang);
       ctx.closePath();
-      ctx.fillStyle = grad;
+      ctx.fillStyle = this.sweepGradient(ctx, P, s.r, s.settled);
       ctx.fill();
 
       ctx.beginPath();
-      ctx.moveTo(s.x, s.y);
-      ctx.lineTo(s.x + Math.cos(s.ang) * s.r, s.y + Math.sin(s.ang) * s.r);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(s.ang) * s.r, Math.sin(s.ang) * s.r);
       ctx.strokeStyle = s.eccm ? P.mirrorStroke : P.sensorStroke;
       ctx.lineWidth = 1;
       ctx.stroke();
-
-      ctx.beginPath();
-      ctx.setLineDash(s.eccm ? [6, 3] : [4, 5]);
-      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-      ctx.strokeStyle = s.eccm ? P.mirrorStroke : P.sensorStroke;
-      ctx.lineWidth = s.eccm ? 1.25 : 1;
-      ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.restore();
     }
 
     // Mobile V-03 SPECTRE ISR Sensor Domes
+    let any = false;
+    ctx.beginPath();
     for (const d of sim.drones) {
       if (d.airframe !== 'spectre') continue;
-      ctx.save();
-      ctx.beginPath();
+      ctx.moveTo(d.x + d.sensorRadius, d.y);
       ctx.arc(d.x, d.y, d.sensorRadius, 0, Math.PI * 2);
+      any = true;
+    }
+    if (any) {
       ctx.fillStyle = P.isrFill;
       ctx.fill();
       ctx.setLineDash([3, 4]);
@@ -234,7 +331,6 @@ export class TacticalRenderer {
       ctx.lineWidth = 1.05;
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.restore();
     }
   }
 
@@ -385,117 +481,174 @@ export class TacticalRenderer {
   }
 
   drawDatalinkMesh(ctx, sim, P) {
-    ctx.save();
-    for (let i = 0; i < sim.meshEdges.length; i++) {
-      const edge = sim.meshEdges[i];
-      ctx.beginPath();
-      ctx.moveTo(edge.ax, edge.ay);
-      ctx.lineTo(edge.bx, edge.by);
-      if (edge.kind === 'optical') {
-        ctx.strokeStyle = P.mirrorStroke;
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([]);
-      } else if (edge.kind === 'backbone') {
-        ctx.strokeStyle = P.friendlyLink;
-        ctx.lineWidth = 1.15;
-        ctx.setLineDash([]);
-      } else {
-        ctx.strokeStyle = P.friendlyLink;
-        ctx.lineWidth = 0.75;
-        ctx.setLineDash([3, 4]);
-      }
-      ctx.stroke();
+    const edges = sim.meshEdges;
+    if (edges.length === 0) return;
+    const styles = {
+      optical: { stroke: P.mirrorStroke, width: 1.5, dash: [], packet: P.mirrorStroke, speed: 0.85 },
+      backbone: { stroke: P.friendlyLink, width: 1.15, dash: [], packet: P.friendlyPacket, speed: 0.55 },
+      tactical: { stroke: P.friendlyLink, width: 0.75, dash: [3, 4], packet: P.friendlyPacket, speed: 0.95 },
+    };
 
-      const t = (sim.simTime * (edge.kind === 'optical' ? 0.85 : edge.kind === 'backbone' ? 0.55 : 0.95) + i * 0.27) % 1;
-      const px = edge.ax + (edge.bx - edge.ax) * t;
-      const py = edge.ay + (edge.by - edge.ay) * t;
-      ctx.fillStyle = edge.kind === 'optical' ? P.mirrorStroke : P.friendlyPacket;
-      ctx.fillRect(px - 1.3, py - 1.3, 2.6, 2.6);
+    ctx.save();
+    // One path per link kind
+    for (const kind of ['tactical', 'backbone', 'optical']) {
+      const st = styles[kind];
+      let any = false;
+      ctx.beginPath();
+      for (const edge of edges) {
+        if (edge.kind !== kind) continue;
+        ctx.moveTo(edge.ax, edge.ay);
+        ctx.lineTo(edge.bx, edge.by);
+        any = true;
+      }
+      if (!any) continue;
+      ctx.strokeStyle = st.stroke;
+      ctx.lineWidth = st.width;
+      ctx.setLineDash(st.dash);
+      ctx.stroke();
     }
     ctx.setLineDash([]);
+
+    // Travelling packets, grouped by colour
+    for (const color of [P.friendlyPacket, P.mirrorStroke]) {
+      ctx.fillStyle = color;
+      for (let i = 0; i < edges.length; i++) {
+        const edge = edges[i];
+        const st = styles[edge.kind] || styles.tactical;
+        if (st.packet !== color) continue;
+        const t = (sim.simTime * st.speed + i * 0.27) % 1;
+        const px = edge.ax + (edge.bx - edge.ax) * t;
+        const py = edge.ay + (edge.by - edge.ay) * t;
+        ctx.fillRect(px - 1.3, py - 1.3, 2.6, 2.6);
+      }
+      if (P.friendlyPacket === P.mirrorStroke) break;
+    }
     ctx.restore();
   }
 
   drawDebris(ctx, sim, P) {
-    ctx.save();
-    ctx.strokeStyle = P.debris;
-    ctx.lineWidth = 1;
-    for (const db of sim.debris) {
-      const a = Math.min(1, db.life / 4);
-      ctx.globalAlpha = a * 0.65;
+    if (sim.debris.length === 0) return;
+    const cross = (db) => {
       const s = Math.min(6, db.size * 0.55);
-      ctx.beginPath();
       ctx.moveTo(db.x - s, db.y - s);
       ctx.lineTo(db.x + s, db.y + s);
       ctx.moveTo(db.x + s, db.y - s);
       ctx.lineTo(db.x - s, db.y + s);
+    };
+    ctx.save();
+    ctx.strokeStyle = P.debris;
+    ctx.lineWidth = 1;
+    // Settled debris share one alpha and one path; only the fading tail is drawn singly.
+    ctx.globalAlpha = 0.65;
+    ctx.beginPath();
+    for (const db of sim.debris) if (db.life >= 4) cross(db);
+    ctx.stroke();
+    for (const db of sim.debris) {
+      if (db.life >= 4) continue;
+      ctx.globalAlpha = (db.life / 4) * 0.65;
+      ctx.beginPath();
+      cross(db);
       ctx.stroke();
     }
     ctx.restore();
   }
 
+  // Strokes every trail in `list` that `pick` maps to `key` as a single path.
+  strokeTrails(ctx, list, key, pick, style, width) {
+    let any = false;
+    ctx.beginPath();
+    for (const ent of list) {
+      if (ent.trail.length < 2 || pick(ent) !== key) continue;
+      const tr = ent.trail;
+      ctx.moveTo(tr[0].x, tr[0].y);
+      for (let i = 1; i < tr.length; i++) ctx.lineTo(tr[i].x, tr[i].y);
+      ctx.lineTo(ent.x, ent.y);
+      any = true;
+    }
+    if (!any) return;
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+
   drawTrailsAndVectors(ctx, sim, P) {
-    for (const e of sim.enemies) {
-      if (e.confidence < 0.52 && !e.hijacked) continue;
-      if (e.trail.length > 1) {
-        ctx.beginPath();
-        ctx.moveTo(e.trail[0].x, e.trail[0].y);
-        for (let i = 1; i < e.trail.length; i++) ctx.lineTo(e.trail[i].x, e.trail[i].y);
-        ctx.lineTo(e.x, e.y);
-        ctx.strokeStyle = e.hijacked ? P.trailHijacked : e.type === 'missile' ? P.trailMissile : P.trailHostile;
-        ctx.lineWidth = e.type === 'missile' ? 1.8 : 1.05;
-        ctx.stroke();
-      }
+    ctx.save();
 
-      if (!e.hijacked && e.type === 'missile') {
-        ctx.save();
-        ctx.beginPath();
-        ctx.setLineDash([4, 4]);
-        ctx.moveTo(e.x, e.y);
-        ctx.lineTo(sim.hub.x, sim.hub.y);
-        ctx.strokeStyle = P.hostile;
-        ctx.globalAlpha = 0.5;
-        ctx.lineWidth = 1.1;
-        ctx.stroke();
-        ctx.restore();
-      }
+    // Hostile contrails (confirmed or hijacked tracks only)
+    const tracks = sim.enemies.filter((e) => e.hijacked || e.confidence >= 0.52);
+    const enemyKind = (e) => (e.hijacked ? 'hijacked' : e.type === 'missile' ? 'missile' : 'hostile');
+    this.strokeTrails(ctx, tracks, 'hostile', enemyKind, P.trailHostile, 1.05);
+    this.strokeTrails(ctx, tracks, 'hijacked', enemyKind, P.trailHijacked, 1.05);
+    this.strokeTrails(ctx, tracks, 'missile', enemyKind, P.trailMissile, 1.8);
+
+    // Missile terminal vectors to the hub
+    let anyMissile = false;
+    ctx.beginPath();
+    for (const e of tracks) {
+      if (e.hijacked || e.type !== 'missile') continue;
+      ctx.moveTo(e.x, e.y);
+      ctx.lineTo(sim.hub.x, sim.hub.y);
+      anyMissile = true;
+    }
+    if (anyMissile) {
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = P.hostile;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
     }
 
-    for (const d of sim.drones) {
-      if (d.state === 'REARM') continue;
-      if (d.trail.length > 1) {
-        ctx.beginPath();
-        ctx.moveTo(d.trail[0].x, d.trail[0].y);
-        for (let i = 1; i < d.trail.length; i++) ctx.lineTo(d.trail[i].x, d.trail[i].y);
-        ctx.lineTo(d.x, d.y);
-        ctx.strokeStyle = d.airframe === 'spectre' ? P.isrStroke : P.trailFriendly;
-        ctx.lineWidth = d.airframe === 'vanguard' ? 1.45 : 1.1;
-        ctx.stroke();
-      }
+    // Friendly contrails
+    const flying = sim.drones.filter((d) => d.state !== 'REARM');
+    const droneKind = (d) => (d.airframe === 'spectre' ? 'isr' : d.airframe === 'vanguard' ? 'heavy' : 'std');
+    this.strokeTrails(ctx, flying, 'std', droneKind, P.trailFriendly, 1.1);
+    this.strokeTrails(ctx, flying, 'heavy', droneKind, P.trailFriendly, 1.45);
+    this.strokeTrails(ctx, flying, 'isr', droneKind, P.isrStroke, 1.1);
 
-      if (d.state === 'ENG' && d.pipX !== null && d.pipY !== null) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.setLineDash([2, 3]);
-        ctx.moveTo(d.x, d.y);
-        ctx.lineTo(d.pipX, d.pipY);
-        ctx.strokeStyle = d.airframe === 'hornet' ? P.flak : P.friendly;
-        ctx.globalAlpha = d.priorityTargetId ? 0.65 : 0.34;
-        ctx.lineWidth = d.priorityTargetId ? 1.2 : 0.9;
-        ctx.stroke();
-        ctx.setLineDash([]);
+    // Predicted-intercept guidance lines + PIP diamonds, grouped by colour and priority
+    const engaged = flying.filter((d) => d.state === 'ENG' && d.pipX !== null && d.pipY !== null);
+    if (engaged.length > 0) {
+      ctx.setLineDash([2, 3]);
+      for (const color of [P.friendly, P.flak]) {
+        for (const prio of [false, true]) {
+          let any = false;
+          ctx.beginPath();
+          for (const d of engaged) {
+            const c = d.airframe === 'hornet' ? P.flak : P.friendly;
+            if (c !== color || Boolean(d.priorityTargetId) !== prio) continue;
+            ctx.moveTo(d.x, d.y);
+            ctx.lineTo(d.pipX, d.pipY);
+            any = true;
+          }
+          if (!any) continue;
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = prio ? 0.65 : 0.34;
+          ctx.lineWidth = prio ? 1.2 : 0.9;
+          ctx.stroke();
 
-        ctx.translate(d.pipX, d.pipY);
-        ctx.beginPath();
-        ctx.moveTo(0, -3);
-        ctx.lineTo(3, 0);
-        ctx.lineTo(0, 3);
-        ctx.lineTo(-3, 0);
-        ctx.closePath();
-        ctx.stroke();
-        ctx.restore();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          for (const d of engaged) {
+            const c = d.airframe === 'hornet' ? P.flak : P.friendly;
+            if (c !== color || Boolean(d.priorityTargetId) !== prio) continue;
+            ctx.moveTo(d.pipX, d.pipY - 3);
+            ctx.lineTo(d.pipX + 3, d.pipY);
+            ctx.lineTo(d.pipX, d.pipY + 3);
+            ctx.lineTo(d.pipX - 3, d.pipY);
+            ctx.closePath();
+          }
+          ctx.stroke();
+          ctx.setLineDash([2, 3]);
+        }
+        if (P.friendly === P.flak) break;
       }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
     }
+
+    ctx.restore();
   }
 
   drawHub(ctx, sim, P) {
