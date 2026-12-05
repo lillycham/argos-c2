@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="day">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ARGOS // OS — Autonomous Swarm & Aerospace C2</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none'%3E%3Crect width='20' height='20' fill='%23111316'/%3E%3Crect x='2' y='2' width='16' height='16' stroke='%23F9F9F5' stroke-width='1.3'/%3E%3Cpath d='M10 4.5L15 13.8H5L10 4.5Z' stroke='%234D94FF' stroke-width='1.4'/%3E%3Ccircle cx='10' cy='11' r='1.3' fill='%23F9F9F5'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- TOP COMMAND STRIP -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+            <rect x="1.5" y="1.5" width="17" height="17" stroke="currentColor" stroke-width="1.25"/>
+            <path d="M10 4L15.5 14H4.5L10 4Z" stroke="currentColor" stroke-width="1.25"/>
+            <circle cx="10" cy="11.2" r="1.4" fill="currentColor"/>
+          </svg>
+        </span>
+        <div class="brand-titles">
+          <div class="brand-name">ARGOS <span class="brand-slash">//</span> OS</div>
+          <div class="brand-sub" id="sector-label">SECTOR 04 // NORTHERN APPROACH</div>
+        </div>
+      </div>
+
+      <div class="topbar-metrics">
+        <div class="metric-cell">
+          <div class="metric-head">
+            <span class="metric-label">PERIMETER INTEGRITY</span>
+            <span class="metric-val mono" id="metric-integrity">100%</span>
+          </div>
+          <div class="metric-bar"><div class="metric-fill integrity" id="bar-integrity" style="width:100%"></div></div>
+        </div>
+
+        <div class="metric-cell">
+          <div class="metric-head">
+            <span class="metric-label">CYBER BANDWIDTH</span>
+            <span class="metric-val mono" id="metric-bw">100 / 100</span>
+          </div>
+          <div class="metric-bar"><div class="metric-fill cyber" id="bar-bw" style="width:100%"></div></div>
+        </div>
+
+        <div class="metric-cell compact">
+          <span class="metric-label">ALLOCATION</span>
+          <span class="metric-big mono" id="metric-req">240 REQ</span>
+        </div>
+
+        <div class="metric-cell compact">
+          <span class="metric-label">OP PHASE</span>
+          <span class="metric-big mono" id="metric-wave">01 / 10</span>
+        </div>
+
+        <div class="metric-cell compact">
+          <span class="metric-label">SPLASHES</span>
+          <span class="metric-big mono" id="metric-kills">000</span>
+        </div>
+
+        <div class="metric-cell compact threat-cell">
+          <span class="metric-label">THREATCON</span>
+          <span class="threat-badge" id="metric-threat">STANDBY</span>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <button class="ctrl-btn" id="btn-slowmo" title="Tactical Time Dilation [Space]">
+          <span class="kbd">SPC</span><span id="slowmo-label">1.0×</span>
+        </button>
+        <button class="ctrl-btn" id="btn-pause" title="Pause Simulation [P]">
+          <span class="kbd">P</span><span id="pause-label">LIVE</span>
+        </button>
+        <button class="ctrl-btn" id="btn-audio" title="Mute All Audio [M] · Toggle Ambient Soundscape [B]">
+          <span class="kbd">M</span><span id="audio-label">AUD ON</span>
+        </button>
+        <button class="ctrl-btn" id="btn-theme" title="Switch Display Polarity [T]">
+          <span class="kbd">T</span><span id="theme-label">DAY</span>
+        </button>
+        <button class="ctrl-btn" id="btn-help" title="Operational Brief [?]">
+          <span class="kbd">?</span>BRIEF
+        </button>
+      </div>
+    </header>
+
+    <!-- WORKSPACE BODY -->
+    <div class="workspace">
+      <!-- LEFT COMMAND RAIL -->
+      <aside class="rail rail-left">
+        <section class="panel">
+          <div class="panel-header">
+            <span>TACTICAL SUITE</span>
+            <span class="panel-tag mono">C2 // ACTIVE</span>
+          </div>
+          <div class="tool-list" id="tool-list">
+            <!-- Populated by hud.js -->
+          </div>
+        </section>
+
+        <section class="panel panel-alloc">
+          <div class="panel-header">
+            <span>FORCE ALLOCATION</span>
+            <span class="panel-tag mono" id="fleet-cap-tag">06 / 20 UAS</span>
+          </div>
+          <div class="airframe-grid" id="airframe-grid">
+            <!-- Populated by hud.js -->
+          </div>
+          <div class="upgrade-list" id="upgrade-list">
+            <!-- Populated by hud.js -->
+          </div>
+        </section>
+
+        <section class="panel panel-footer-note">
+          <div class="panel-header">
+            <span>PHASE SCHEDULE</span>
+            <span class="panel-tag mono" id="next-wave-tag">READY</span>
+          </div>
+          <div class="wave-progress-wrap">
+            <div class="wave-bar"><div class="wave-fill" id="wave-fill" style="width:0%"></div></div>
+            <div class="wave-meta">
+              <span id="wave-status-text">Awaiting deployment</span>
+              <button class="mini-action-btn" id="btn-next-wave" disabled>SCRAMBLE EARLY</button>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- CENTER TACTICAL MAP VIEWPORT -->
+      <main class="viewport" id="viewport">
+        <canvas id="tactical-canvas"></canvas>
+
+        <!-- Corner coordinate reticle overlays -->
+        <div class="hud-corner hud-tl mono" id="coord-tl">56°14'N 002°48'W // WGS-84</div>
+        <div class="hud-corner hud-tr mono" id="clock-utc">ZULU 00:00:00.0</div>
+        <div class="hud-corner hud-bl mono" id="cursor-readout">PTR 56.240°N 002.810°W</div>
+
+        <!-- Active command mode pill at bottom center -->
+        <div class="mode-strip" id="mode-strip">
+          <span class="mode-dot"></span>
+          <span class="mode-name" id="mode-name">TASK SWARM</span>
+          <span class="mode-sep">//</span>
+          <span class="mode-hint" id="mode-hint">Click hostile to designate intercept, or drag zone to vector patrol wing</span>
+        </div>
+
+        <!-- Alert toast banner -->
+        <div class="tactical-alert hidden" id="tactical-alert">
+          <span class="alert-code mono" id="alert-code">WARN</span>
+          <span class="alert-text" id="alert-text">SUPERSONIC VECTOR DETECTED</span>
+        </div>
+
+        <!-- MISSION SELECT / BRIEFING OVERLAY -->
+        <div class="overlay" id="overlay-start">
+          <div class="modal-card">
+            <div class="modal-eyebrow mono">ARGOS DEFENSE SYSTEMS // AUTONOMOUS C2 SUITE REV 4.2</div>
+            <h1 class="modal-title">AIRSPACE DOMINANCE AT MACHINE SPEED.</h1>
+            <p class="modal-lead">
+              Coordinate autonomous kinetic interceptors, deploy mesh sensor relays, suppress hostile datalink spectra,
+              and execute zero-day swarm hijacks to defend the command complex against saturating aerospace threats.
+            </p>
+
+            <div class="scenario-grid" id="scenario-grid">
+              <!-- Populated by hud.js -->
+            </div>
+
+            <div class="brief-columns">
+              <div class="brief-item">
+                <div class="brief-k mono">01 // PERSISTENT FLIGHTS [Q/W/E]</div>
+                <div class="brief-v">Drag A/B/C anchor pins to hold corridors. Commission ANVIL, HORNET (flak), SPECTRE (ISR), and VANGUARD (standoff) airframes.</div>
+              </div>
+              <div class="brief-item">
+                <div class="brief-k mono">02 // PHANTOM WORM [3] &amp; PULSAR [2]</div>
+                <div class="brief-v">PULSAR disrupts missiles and jammers. PHANTOM worms hop across enemy formations, GPS-spoof neighbours, and extract REQ.</div>
+              </div>
+              <div class="brief-item">
+                <div class="brief-k mono">03 // OPTICAL RELAYS [4] &amp; DEW [5]</div>
+                <div class="brief-v">Click any deployed Relay to fit Optical Mirrors (bounces Hub lasers to the rim), FARP rearm pads, or ECCM shielding.</div>
+              </div>
+            </div>
+
+            <div class="modal-actions">
+              <div class="polarity-choice">
+                <span class="mono">DISPLAY POLARITY:</span>
+                <button class="pill-toggle active" data-set-theme="day" id="start-theme-day">FOUNDRY DAY (LIGHT)</button>
+                <button class="pill-toggle" data-set-theme="night" id="start-theme-night">LATTICE NIGHT (DARK)</button>
+              </div>
+              <button class="primary-btn" id="btn-launch-mission">INITIALIZE OPERATION →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- MISSION DEBRIEF OVERLAY -->
+        <div class="overlay hidden" id="overlay-end">
+          <div class="modal-card modal-compact">
+            <div class="modal-eyebrow mono" id="end-eyebrow">AFTER-ACTION REPORT // SECTOR 04</div>
+            <h2 class="modal-title" id="end-title">AIRSPACE SECURED</h2>
+            <p class="modal-lead" id="end-summary">All hostile sorties neutralized across 10 operational phases.</p>
+
+            <div class="aar-grid" id="aar-grid"></div>
+
+            <div class="modal-actions">
+              <button class="secondary-btn" id="btn-continue-endless">ENTER ENDLESS ESCALATION</button>
+              <button class="primary-btn" id="btn-restart-mission">NEW OPERATION →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- QUICK BRIEFING / CONTROLS MODAL -->
+        <div class="overlay hidden" id="overlay-help">
+          <div class="modal-card modal-compact">
+            <div class="modal-eyebrow mono">OPERATOR REFERENCE // ARGOS C2</div>
+            <h2 class="modal-title">SYSTEM DOCTRINE &amp; KEYBINDINGS</h2>
+            <div class="help-table">
+              <div class="help-row"><span class="mono">[1] FLIGHT TASK</span><span>Drag A/B/C pins to hold corridors; click empty to post active Flight; click hostile to scramble intercept.</span></div>
+              <div class="help-row"><span class="mono">[Q] / [W] / [E] / [R]</span><span>Select active Flight (ALPHA / BRAVO / CHARLIE) or press [R] to rebalance airframes evenly across all Flights.</span></div>
+              <div class="help-row"><span class="mono">[2] PULSAR EW</span><span>RF denial burst: slows threats, deflects terminal missiles, chips micro-swarms, strips jammers.</span></div>
+              <div class="help-row"><span class="mono">[3] PHANTOM C2</span><span>Contagion worm hops along enemy mesh, GPS-spoofs neighbours, extracts REQ &amp; exposes OPFOR radar.</span></div>
+              <div class="help-row"><span class="mono">[4] SENTRY RELAY</span><span>Place sensor pylon; select placed relays to install Optical Mirror, FARP rearm pad, or ECCM shield.</span></div>
+              <div class="help-row"><span class="mono">[5] AEGIS DEW</span><span>High-energy laser sweep from Hub — automatically bounces through Optical-Mirror Relays to snipe outer rim.</span></div>
+              <div class="help-row"><span class="mono">[SPACE] / [P]</span><span>Toggle 0.22× Tactical Planning dilation / Pause simulation.</span></div>
+              <div class="help-row"><span class="mono">[T] / [M] / [B]</span><span>Switch Day/Night polarity / Mute all audio / Toggle eerie ambient soundscape.</span></div>
+            </div>
+            <div class="modal-actions">
+              <span></span>
+              <button class="primary-btn" id="btn-close-help">RESUME CONSOLE</button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- RIGHT INTELLIGENCE & TELEMETRY RAIL -->
+      <aside class="rail rail-right">
+        <section class="panel inspector-panel">
+          <div class="panel-header">
+            <span>OBJECT INSPECTOR</span>
+            <span class="panel-tag mono" id="inspector-id">NO LOCK</span>
+          </div>
+          <div class="inspector-body" id="inspector-body">
+            <div class="inspector-empty">
+              Select or hover any radar track, friendly interceptor, or relay node to inspect live kinematics and datalink state.
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <span>RF SPECTRUM // MESH</span>
+            <span class="panel-tag mono" id="mesh-health-tag">LINK 100%</span>
+          </div>
+          <div class="spectrum-wrap">
+            <svg id="spectrum-svg" viewBox="0 0 240 52" preserveAspectRatio="none" aria-label="RF Spectrum Telemetry">
+              <polyline id="spectrum-grid-mid" points="0,26 240,26" />
+              <polyline id="spectrum-line" points="0,42 240,42" />
+              <polyline id="spectrum-noise" points="0,46 240,46" />
+            </svg>
+            <div class="spectrum-meta mono">
+              <span id="spec-links">LINKS: 00</span>
+              <span id="spec-tracks">TRACKS: 00</span>
+              <span id="spec-jam">RF NOISE: -94 dBm</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <span>FLIGHTS // WING</span>
+            <span class="panel-header-actions">
+              <span class="panel-tag mono" id="wing-ready-tag">06 AIR</span>
+              <button class="hdr-mini-btn" id="btn-rebalance" title="Evenly distribute airframe classes across ALPHA, BRAVO &amp; CHARLIE [R]">[R] BALANCE</button>
+            </span>
+          </div>
+          <div class="flight-bar" id="flight-bar">
+            <!-- Populated by hud.js -->
+          </div>
+          <div class="fleet-matrix" id="fleet-matrix">
+            <!-- Populated by hud.js -->
+          </div>
+        </section>
+
+        <section class="panel log-panel">
+          <div class="panel-header">
+            <span>C2 EVENT STREAM</span>
+            <span class="panel-tag mono">LIVE</span>
+          </div>
+          <div class="event-log mono" id="event-log">
+            <!-- Populated by hud.js -->
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
