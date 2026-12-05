@@ -1,6 +1,7 @@
 // ARGOS // OS — HiDPI Tactical Vector, Airframe, Optical Relay & Cyber Worm Renderer
 
-import { WORLD, THEMES, TOOLS, RELAY_RETROFITS, FLIGHT_ROES } from './config.js';
+import { WORLD, THEMES, RELAY_RETROFITS, FLIGHT_ROES } from './config.js';
+import { cyberStats, dewSweepStats, ewStats } from './rules.js';
 import { TerrainLayer } from './terrain.js';
 
 export class TacticalRenderer {
@@ -1359,8 +1360,7 @@ export class TacticalRenderer {
 
     ctx.save();
     if (activeTool === 'ew') {
-      const tool = TOOLS.find((t) => t.id === 'ew');
-      const r = tool.radius + (sim.upgrades.cyber - 1) * 14;
+      const r = ewStats(sim.upgrades.cyber).radius;
       ctx.beginPath();
       ctx.arc(wx, wy, r, 0, Math.PI * 2);
       ctx.fillStyle = P.ewFill;
@@ -1370,8 +1370,7 @@ export class TacticalRenderer {
       ctx.lineWidth = 1.25;
       ctx.stroke();
     } else if (activeTool === 'cyber') {
-      const tool = TOOLS.find((t) => t.id === 'cyber');
-      const r = tool.radius + (sim.upgrades.cyber - 1) * 20;
+      const r = cyberStats(sim.upgrades.cyber).radius;
       const valid = sim.isInCyberRange(wx, wy);
       ctx.beginPath();
       ctx.arc(wx, wy, r, 0, Math.PI * 2);
@@ -1412,9 +1411,7 @@ export class TacticalRenderer {
       ctx.lineWidth = 1.2;
       ctx.stroke();
     } else if (activeTool === 'dew') {
-      const tool = TOOLS.find((t) => t.id === 'dew');
-      const maxHubRange = tool.radius + (sim.upgrades.dew - 1) * 32;
-      const maxMirrorRange = RELAY_RETROFITS.mirror.bounceRange + (sim.upgrades.dew - 1) * 26;
+      const { hubRange: maxHubRange, mirrorRange: maxMirrorRange } = dewSweepStats(sim.upgrades.dew);
 
       // Hub direct DEW arc
       ctx.beginPath();

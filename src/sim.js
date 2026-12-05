@@ -10,6 +10,19 @@ import {
   SCENARIOS,
   TOOLS,
 } from './config.js';
+import {
+  MAX_UPGRADE_LEVEL,
+  REPAIR,
+  airframeCost,
+  ciwsStats,
+  cyberStats,
+  dewSweepStats,
+  droneMaxAmmo,
+  ewStats,
+  isHijackable,
+  swarmStats,
+  upgradeCost,
+} from './rules.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const dist = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
@@ -63,7 +76,7 @@ export class Simulation {
       sensorRadius: WORLD.baseHubRadius,
       radarAngle: 0,
       dewCooldown: 0,
-      dewRange: 185,
+      dewRange: ciwsStats(1).hubRange,
     };
 
     // Persistent Flights (ALPHA, BRAVO, CHARLIE)
@@ -328,7 +341,7 @@ export class Simulation {
     const orbitR = airframe === 'spectre' ? 68 : airframe === 'vanguard' ? 54 : 58 + (this.drones.length % 3) * 18;
     const x = initial ? fl.x + Math.cos(angle) * orbitR : this.hub.x;
     const y = initial ? fl.y + Math.sin(angle) * orbitR : this.hub.y;
-    const baseAmmo = def.ammo > 0 ? def.ammo + (airframe === 'vanguard' ? (this.upgrades.ai - 1) : Math.floor((this.upgrades.ai - 1) / 2)) : 0;
+    const baseAmmo = droneMaxAmmo(def, this.upgrades.ai);
 
     const drone = {
       id: `${def.short}-${num}`,
@@ -378,7 +391,7 @@ export class Simulation {
       this.audio?.playDenied();
       return false;
     }
-    const cost = def.baseCost + Math.max(0, this.drones.length - 6) * 8;
+    const cost = airframeCost(def, this.drones.length);
     if (this.req < cost) {
       this.audio?.playDenied();
       return false;
@@ -457,14 +470,14 @@ export class Simulation {
     }
     this.bw -= tool.cost;
     this.toolCooldowns.ew = tool.cooldown;
-    const radius = tool.radius + (this.upgrades.cyber - 1) * 14;
+    const { radius, duration } = ewStats(this.upgrades.cyber);
     const field = {
       id: `EW-${this.nextId++}`,
       x: clamp(x, 40, WORLD.width - 40),
       y: clamp(y, 40, WORLD.height - 40),
       r: radius,
-      timer: tool.duration + (this.upgrades.cyber - 1) * 0.65,
-      maxTimer: tool.duration + (this.upgrades.cyber - 1) * 0.65,
+      timer: duration,
+      maxTimer: duration,
       pulse: 0,
     };
     this.ewFields.push(field);
@@ -519,17 +532,16 @@ export class Simulation {
       return false;
     }
 
-    const radius = tool.radius + (this.upgrades.cyber - 1) * 20;
-    const exploitTime = Math.max(0.6, 1.05 - (this.upgrades.cyber - 1) * 0.11);
+    const cyber = cyberStats(this.upgrades.cyber);
+    const radius = cyber.radius;
+    const exploitTime = cyber.exploitTime;
 
-    const maxWeight = this.upgrades.cyber >= 2 ? 2.5 : 1.2;
     const targets = this.enemies.filter(
-      (e) => !e.hijacked && dist(e.x, e.y, x, y) <= radius && ENEMY_CLASSES[e.type].hijackWeight <= maxWeight
+      (e) => !e.hijacked && dist(e.x, e.y, x, y) <= radius && isHijackable(e.type, this.upgrades.cyber)
     );
-    const carriersInArc =
-      this.upgrades.cyber >= 3
-        ? this.enemies.filter((e) => !e.hijacked && e.type === 'carrier' && dist(e.x, e.y, x, y) <= radius)
-        : [];
+    const carriersInArc = cyber.rootsCarriers
+      ? this.enemies.filter((e) => !e.hijacked && e.type === 'carrier' && dist(e.x, e.y, x, y) <= radius)
+      : [];
 
     if (targets.length === 0 && carriersInArc.length === 0) {
       this.triggerAlert('NO EXPLOIT', 'NO VULNERABLE DATALINKS IN RETICLE (LV.2=EW, LV.3=CARRIER)', 'warn', 2.8);
@@ -548,7 +560,7 @@ export class Simulation {
       r: radius,
       progress: 0,
       duration: exploitTime,
-      targetIds: targets.slice(0, 3 + this.upgrades.cyber).map((t) => t.id),
+      targetIds: targets.slice(0, cyber.maxTargets).map((t) => t.id),
       carrierIds: carriersInArc.map((c) => c.id),
       exploitLabel,
     });
@@ -621,8 +633,9 @@ export class Simulation {
       this.audio?.playDenied();
       return false;
     }
-    const maxHubRange = tool.radius + (this.upgrades.dew - 1) * 32;
-    const maxMirrorRange = RELAY_RETROFITS.mirror.bounceRange + (this.upgrades.dew - 1) * 26;
+    const sweep = dewSweepStats(this.upgrades.dew);
+    const maxHubRange = sweep.hubRange;
+    const maxMirrorRange = sweep.mirrorRange;
 
     const candidates = [];
     for (const e of this.enemies) {
@@ -645,8 +658,8 @@ export class Simulation {
 
     this.bw -= tool.cost;
     this.toolCooldowns.dew = tool.cooldown;
-    const maxShots = 3 + this.upgrades.dew;
-    const beamDmg = 36 + (this.upgrades.dew - 1) * 14;
+    const maxShots = sweep.maxShots;
+    const beamDmg = sweep.damage;
     const picked = candidates.slice(0, maxShots);
 
     let kills = 0;
@@ -685,76 +698,55 @@ export class Simulation {
 
   purchaseUpgrade(id) {
     if (this.mode !== 'playing') return false;
-    if (id === 'ai') {
-      const cost = 95 + (this.upgrades.ai - 1) * 80;
-      if (this.upgrades.ai >= 5 || this.req < cost) {
-        this.audio?.playDenied();
-        return false;
-      }
-      this.req -= cost;
-      this.upgrades.ai++;
-      for (const d of this.drones) {
-        const def = AIRFRAME_CLASSES[d.airframe];
-        if (def.ammo > 0) {
-          d.maxAmmo = def.ammo + (d.airframe === 'vanguard' ? (this.upgrades.ai - 1) : Math.floor((this.upgrades.ai - 1) / 2));
-        }
-      }
-      this.log('SYS', `SWARM AUTONOMY → LV.${this.upgrades.ai} (PN KINEMATICS & MAGAZINES ENHANCED)`);
-      this.audio?.playUpgrade();
-      return true;
-    }
-    if (id === 'cyber') {
-      const cost = 100 + (this.upgrades.cyber - 1) * 85;
-      if (this.upgrades.cyber >= 5 || this.req < cost) {
-        this.audio?.playDenied();
-        return false;
-      }
-      this.req -= cost;
-      this.upgrades.cyber++;
-      this.maxBw = 100 + (this.upgrades.cyber - 1) * 18;
-      this.bw = Math.min(this.maxBw, this.bw + 24);
-      const note =
-        this.upgrades.cyber === 2
-          ? 'DECOY-EW CIPHER BREAK ENABLED'
-          : this.upgrades.cyber === 3
-            ? 'CARRIER-H BAY DISRUPTION ENABLED'
-            : `+${2 + this.upgrades.cyber} WORM HOPS`;
-      this.log('CYB', `ZERO-DAY SUITE → LV.${this.upgrades.cyber} (${note})`);
-      this.audio?.playUpgrade();
-      return true;
-    }
-    if (id === 'dew') {
-      const cost = 110 + (this.upgrades.dew - 1) * 90;
-      if (this.upgrades.dew >= 5 || this.req < cost) {
-        this.audio?.playDenied();
-        return false;
-      }
-      this.req -= cost;
-      this.upgrades.dew++;
-      this.hub.dewRange = 185 + (this.upgrades.dew - 1) * 26;
-      this.log('SYS', `AEGIS DEW ARRAY → LV.${this.upgrades.dew} (CIWS & OPTICAL MIRROR OUTPUT BOOSTED)`);
-      this.audio?.playUpgrade();
-      return true;
-    }
+
     if (id === 'repair') {
-      const cost = 65;
-      const needsRepair =
-        this.hub.hp < this.hub.maxHp || this.relays.some((r) => r.hp < r.maxHp);
-      if (!needsRepair || this.req < cost) {
+      const needsRepair = this.hub.hp < this.hub.maxHp || this.relays.some((r) => r.hp < r.maxHp);
+      if (!needsRepair || this.req < REPAIR.cost) {
         this.audio?.playDenied();
         return false;
       }
-      this.req -= cost;
-      this.hub.hp = Math.min(this.hub.maxHp, this.hub.hp + 28);
+      this.req -= REPAIR.cost;
+      this.hub.hp = Math.min(this.hub.maxHp, this.hub.hp + REPAIR.hubHp);
       for (const r of this.relays) {
-        r.hp = Math.min(r.maxHp, r.hp + 40);
+        r.hp = Math.min(r.maxHp, r.hp + REPAIR.relayHp);
       }
-      this.addFloater(this.hub.x, this.hub.y - 26, '+28% INTEGRITY', 'friendly');
+      this.addFloater(this.hub.x, this.hub.y - 26, `+${REPAIR.hubHp}% INTEGRITY`, 'friendly');
       this.log('SYS', 'PERIMETER STRUCTURAL REPAIR COMPLETE — HUB & RELAYS REINFORCED');
       this.audio?.playUpgrade();
       return true;
     }
-    return false;
+
+    if (!(id in this.upgrades)) return false;
+    const level = this.upgrades[id];
+    const cost = upgradeCost(id, level);
+    if (level >= MAX_UPGRADE_LEVEL || this.req < cost) {
+      this.audio?.playDenied();
+      return false;
+    }
+    this.req -= cost;
+    const lvl = ++this.upgrades[id];
+
+    if (id === 'ai') {
+      for (const d of this.drones) {
+        if (AIRFRAME_CLASSES[d.airframe].ammo > 0) d.maxAmmo = droneMaxAmmo(AIRFRAME_CLASSES[d.airframe], lvl);
+      }
+      this.log('SYS', `SWARM AUTONOMY → LV.${lvl} (PN KINEMATICS & MAGAZINES ENHANCED)`);
+    } else if (id === 'cyber') {
+      this.maxBw = cyberStats(lvl).maxBw;
+      this.bw = Math.min(this.maxBw, this.bw + 24);
+      const note =
+        lvl === 2
+          ? 'DECOY-EW CIPHER BREAK ENABLED'
+          : lvl === 3
+            ? 'CARRIER-H BAY DISRUPTION ENABLED'
+            : `+${cyberStats(lvl).hops} WORM HOPS`;
+      this.log('CYB', `ZERO-DAY SUITE → LV.${lvl} (${note})`);
+    } else if (id === 'dew') {
+      this.hub.dewRange = ciwsStats(lvl).hubRange;
+      this.log('SYS', `AEGIS DEW ARRAY → LV.${lvl} (CIWS & OPTICAL MIRROR OUTPUT BOOSTED)`);
+    }
+    this.audio?.playUpgrade();
+    return true;
   }
 
   scrambleNextWaveEarly() {
@@ -1100,8 +1092,7 @@ export class Simulation {
       if (r.deployAnim < 1) r.deployAnim = Math.min(1, r.deployAnim + dt * 2.5);
     }
 
-    const bwRegen = 6.4 + (this.upgrades.cyber - 1) * 2.1;
-    this.bw = Math.min(this.maxBw, this.bw + bwRegen * dt);
+    this.bw = Math.min(this.maxBw, this.bw + cyberStats(this.upgrades.cyber).bwRegen * dt);
     for (const k of Object.keys(this.toolCooldowns)) {
       if (this.toolCooldowns[k] > 0) this.toolCooldowns[k] = Math.max(0, this.toolCooldowns[k] - dt);
     }
@@ -1216,10 +1207,10 @@ export class Simulation {
       op.progress += dt / op.duration;
       if (op.progress < 1) continue;
 
-      const maxWeight = this.upgrades.cyber >= 2 ? 2.5 : 1.2;
+      const cyber = cyberStats(this.upgrades.cyber);
       const flipUnit = (e) => {
         e.hijacked = true;
-        e.hijackTimer = 12.5 + (this.upgrades.cyber - 1) * 1.8;
+        e.hijackTimer = cyber.hijackDuration;
         e.confidence = 1;
         e.jamDisabled = 99;
         e.ewSuppressed = 0;
@@ -1239,8 +1230,8 @@ export class Simulation {
       }
 
       // Worm Contagion: hops across nearby OPFOR mesh links!
-      const hopRange = 128 + (this.upgrades.cyber - 1) * 20;
-      let hopsLeft = 2 + this.upgrades.cyber;
+      const hopRange = cyber.hopRange;
+      let hopsLeft = cyber.hops;
       const frontier = [...flippedList];
       while (frontier.length > 0 && hopsLeft > 0) {
         const src = frontier.shift();
@@ -1248,7 +1239,7 @@ export class Simulation {
           .filter(
             (cand) =>
               !cand.hijacked &&
-              ENEMY_CLASSES[cand.type].hijackWeight <= maxWeight &&
+              isHijackable(cand.type, this.upgrades.cyber) &&
               dist(src.x, src.y, cand.x, cand.y) <= hopRange
           )
           .sort((a, b) => dist(src.x, src.y, a.x, a.y) - dist(src.x, src.y, b.x, b.y))[0];
@@ -1309,7 +1300,7 @@ export class Simulation {
         this.addFloater(op.x, op.y - 28, `+${sigintReq} REQ SIGINT`, 'hijacked');
       }
 
-      this.exfilTimer = Math.max(this.exfilTimer, 9.5 + (this.upgrades.cyber - 1) * 1.5);
+      this.exfilTimer = Math.max(this.exfilTimer, cyber.exfilDuration);
       this.impulses.push({ x: op.x, y: op.y, r: 12, maxR: op.r * 1.25, life: 0.65, maxLife: 0.65, kind: 'cyber' });
       this.log(
         'CYB',
@@ -1555,10 +1546,8 @@ export class Simulation {
   }
 
   updateDrones(dt) {
-    const aiLvl = this.upgrades.ai;
-    const speedScale = 1 + (aiLvl - 1) * 0.14;
-    const turnGain = 5.4 + (aiLvl - 1) * 1.05;
-    const rearmDuration = Math.max(0.95, 2.2 - (aiLvl - 1) * 0.3);
+    const swarm = swarmStats(this.upgrades.ai);
+    const { speedScale, turnGain, rearmDuration } = swarm;
 
     const assignmentLoad = new Map();
     for (const d of this.drones) {
@@ -1774,8 +1763,8 @@ export class Simulation {
 
           if (range <= standoff + 22 && d.fireCooldown <= 0 && d.ammo > 0) {
             d.ammo--;
-            d.fireCooldown = Math.max(0.55, af.fireInterval - (aiLvl - 1) * 0.08);
-            const dmg = af.damage + (aiLvl - 1) * 6;
+            d.fireCooldown = swarm.vanguardFireInterval;
+            const dmg = swarm.vanguardDamage;
             this.projectiles.push({
               x: d.x,
               y: d.y,
@@ -1795,7 +1784,7 @@ export class Simulation {
           const rx = tx - d.x;
           const ry = ty - d.y;
           const closingTime = clamp(range / Math.max(60, maxSpeed * 1.05), 0.05, 2.2);
-          const leadFactor = 0.68 + (aiLvl - 1) * 0.09;
+          const leadFactor = swarm.leadFactor;
           const pipX = tx + tvx * closingTime * leadFactor;
           const pipY = ty + tvy * closingTime * leadFactor;
           d.pipX = pipX;
@@ -1805,7 +1794,7 @@ export class Simulation {
           const rvy = tvy - d.vy;
           const losRate = range > 1 ? (rx * rvy - ry * rvx) / (range * range) : 0;
           const aimAngle = Math.atan2(pipY - d.y, pipX - d.x);
-          const navN = 3.2 + (aiLvl - 1) * 0.42;
+          const navN = swarm.navN;
           const desiredHeading = aimAngle + clamp(losRate * navN * 0.18, -0.55, 0.55);
 
           d.heading += angleDiff(d.heading, desiredHeading) * Math.min(1, dt * turnGain);
@@ -1821,8 +1810,8 @@ export class Simulation {
 
             if (d.airframe === 'hornet') {
               // Proximity Airburst Flak AoE!
-              const blastR = af.blastRadius + (aiLvl - 1) * 6;
-              const blastDmg = af.damage + (aiLvl - 1) * 5;
+              const blastR = swarm.hornetBlastRadius;
+              const blastDmg = swarm.hornetDamage;
               this.impulses.push({ x: target.x, y: target.y, r: 6, maxR: blastR, life: 0.36, maxLife: 0.36, kind: 'flak' });
               let hitCount = 0;
               for (const en of [...this.enemies]) {
@@ -1844,7 +1833,7 @@ export class Simulation {
               }
             } else {
               // V-01 Anvil Kinetic Strike (+35% bonus vs STRIKE-M supersonic cruise)
-              const rawDmg = af.damage + (aiLvl - 1) * 7;
+              const rawDmg = swarm.anvilDamage;
               const strikeDmg = target.type === 'missile' ? Math.round(rawDmg * af.missileMult) : rawDmg;
               target.hp -= strikeDmg;
               this.impulses.push({ x: target.x, y: target.y, r: 3, maxR: 18, life: 0.25, maxLife: 0.25, kind: 'lock' });
@@ -1954,9 +1943,9 @@ export class Simulation {
       this.hub.dewCooldown = Math.max(0, this.hub.dewCooldown - dt);
       return;
     }
-    const dewLvl = this.upgrades.dew;
-    const hubRange = this.hub.dewRange;
-    const mirrorRange = 180 + (dewLvl - 1) * 24;
+    const ciws = ciwsStats(this.upgrades.dew);
+    const hubRange = ciws.hubRange;
+    const mirrorRange = ciws.mirrorRange;
 
     const candidates = [];
     for (const e of this.enemies) {
@@ -1973,7 +1962,7 @@ export class Simulation {
     if (candidates.length === 0) return;
 
     const { enemy: target, path } = candidates[0];
-    const dmg = 20 + (dewLvl - 1) * 9;
+    const dmg = ciws.damage;
     this.fireLaserBeam(path.points, false);
     if (path.viaRelay) {
       this.impulses.push({
@@ -1987,7 +1976,7 @@ export class Simulation {
       });
     }
     target.hp -= dmg;
-    this.hub.dewCooldown = Math.max(0.58, 1.9 - (dewLvl - 1) * 0.34);
+    this.hub.dewCooldown = ciws.cooldown;
     if (target.hp <= 0) {
       this.killEnemy(target, 'dew');
     } else {

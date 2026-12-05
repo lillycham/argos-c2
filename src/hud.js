@@ -9,9 +9,8 @@ import {
   FLIGHT_ROES,
   RELAY_RETROFITS,
   WORLD,
-  getAirframeDefs,
-  getUpgradeDefs,
 } from './config.js';
+import { canHijack as canWormTarget, getAirframeDefs, getUpgradeDefs } from './rules.js';
 
 const AIRFRAME_ROLES_SHORT = {
   anvil: 'KINETIC',
@@ -495,10 +494,7 @@ export class HudController {
       const unconf = entity.confidence < 0.55 && !entity.hijacked;
       const badgeCls = entity.hijacked ? 'hijacked' : 'hostile';
       const badgeTxt = entity.hijacked ? 'COMPROMISED' : unconf ? 'UNCONFIRMED' : def.code;
-      const canHijack =
-        !entity.hijacked &&
-        (def.hijackWeight <= (sim.upgrades.cyber >= 2 ? 2.5 : 1.2) ||
-          (entity.type === 'carrier' && sim.upgrades.cyber >= 3));
+      const canHijack = !entity.hijacked && canWormTarget(entity.type, sim.upgrades.cyber);
       const key = `enemy:${entity.id}:${entity.hijacked}:${canHijack}:${unconf}`;
 
       if (this.lastInspectorKey !== key) {
