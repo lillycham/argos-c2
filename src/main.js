@@ -5,6 +5,7 @@ import { TacticalAudio } from './audio.js';
 import { Simulation } from './sim.js';
 import { TacticalRenderer } from './renderer.js';
 import { HudController } from './hud.js';
+import { PerfMeter } from './perf.js';
 
 const audio = new TacticalAudio();
 const sim = new Simulation(audio);
@@ -117,6 +118,9 @@ const hud = new HudController(sim, {
 });
 
 setTheme('day');
+
+// ---- PERF READOUT ----
+const perf = new PerfMeter(document.getElementById('perf-readout'));
 
 // ---- RESIZE HANDLING ----
 function handleResize() {
@@ -272,6 +276,8 @@ window.addEventListener('keydown', (ev) => {
   } else if (ev.key === 'b' || ev.key === 'B') {
     audio.toggleAmbient();
     if (audio.enabled) audio.playClick();
+  } else if (ev.key === '`') {
+    perf.toggle();
   } else if (ev.key === '?' || (ev.key === '/' && ev.shiftKey)) {
     hud.toggleHelp(!uiState.helpOpen);
   }
@@ -295,18 +301,26 @@ function frame(now) {
   requestAnimationFrame(frame);
 
   const rawDt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
+  const frameMs = now - lastTs;
   lastTs = now;
 
   try {
+    const t0 = performance.now();
     sim.step(rawDt);
+    const t1 = performance.now();
     audio.updateAmbient(sim, rawDt);
+    const t2 = performance.now();
     renderer.render(sim, uiState);
+    const t3 = performance.now();
 
+    let hudMs = 0;
     hudSyncAccum += rawDt;
     if (hudSyncAccum >= 0.065) {
       hudSyncAccum = 0;
       hud.sync(uiState);
+      hudMs = performance.now() - t3;
     }
+    perf.record(frameMs, t1 - t0, t2 - t1, t3 - t2, hudMs);
   } catch (err) {
     console.error('[ARGOS] frame error:', err);
   }
@@ -315,4 +329,4 @@ function frame(now) {
 hud.sync(uiState);
 requestAnimationFrame(frame);
 
-window.__ARGOS__ = { sim, renderer, setTheme, SCENARIOS };
+window.__ARGOS__ = { sim, renderer, hud, perf, setTheme, SCENARIOS };

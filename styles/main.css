@@ -715,6 +715,7 @@ html, body {
 .hud-tl { top: 8px; left: 8px; }
 .hud-tr { top: 8px; right: 8px; }
 .hud-bl { bottom: 8px; left: 8px; }
+.hud-perf { top: 30px; right: 8px; white-space: pre; text-align: right; }
 
 .mode-strip {
   position: absolute;

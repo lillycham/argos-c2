@@ -20,6 +20,14 @@ Or enter the development shell and serve the directory directly:
 nix develop -c python3 -m http.server 4173 --bind 127.0.0.1
 ```
 
+## Benchmark
+
+```sh
+nix run .#bench
+```
+
+Runs the simulation headless under a fixed seed with a full fleet and about 45 hostiles. It prints the time per `Simulation.step`, the time per update pass, the canvas calls for one render, and a state fingerprint. A refactor that does not change game behaviour keeps the fingerprint the same. Set `FRAMES` to change the number of timed frames.
+
 ## Controls
 
 | Input | Action |
@@ -35,3 +43,4 @@ nix develop -c python3 -m http.server 4173 --bind 127.0.0.1
 | `T` | Switch between Foundry Day (light) and Lattice Night (dark) polarity. |
 | `M` / `B` | Mute all audio / Toggle the adaptive soundtrack. |
 | `?` | Open the operator reference overlay. |
+| `` ` `` | Toggle the frame-time readout (sim / render / HUD / audio, mean and max in ms). |
