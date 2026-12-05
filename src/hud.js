@@ -20,8 +20,10 @@ const AIRFRAME_ROLES_SHORT = {
 };
 
 export class HudController {
-  constructor(sim, actions) {
+  constructor(sim, fx, audio, actions) {
     this.sim = sim;
+    this.fx = fx;
+    this.audio = audio;
     this.actions = actions;
     this.selectedScenarioId = SCENARIOS[0].id;
     this.lastLogHeadId = -1;
@@ -348,9 +350,9 @@ export class HudController {
     this.els.slowmoLabel.textContent = sim.slowMo ? '0.2×' : '1.0×';
     this.els.btnPause.classList.toggle('active', sim.paused);
     this.els.pauseLabel.textContent = sim.paused ? 'PAUSED' : 'LIVE';
-    this.els.audioLabel.textContent = !sim.audio?.enabled
+    this.els.audioLabel.textContent = !this.audio?.enabled
       ? 'MUTED'
-      : sim.audio.ambientEnabled
+      : this.audio.ambientEnabled
         ? 'AUD ON'
         : 'SFX';
 
@@ -444,11 +446,12 @@ export class HudController {
     }
 
     // Tactical alert toast
-    if (sim.alert) {
+    const alert = this.fx.alert;
+    if (alert) {
       this.els.tacticalAlert.classList.remove('hidden');
-      this.els.tacticalAlert.className = `tactical-alert ${sim.alert.severity}`;
-      this.els.alertCode.textContent = sim.alert.code;
-      this.els.alertText.textContent = sim.alert.text;
+      this.els.tacticalAlert.className = `tactical-alert ${alert.severity}`;
+      this.els.alertCode.textContent = alert.code;
+      this.els.alertText.textContent = alert.text;
     } else {
       this.els.tacticalAlert.classList.add('hidden');
     }
@@ -635,8 +638,8 @@ export class HudController {
         })
         .join(' ');
 
-    this.els.spectrumLine.setAttribute('points', toPoints(sim.spectrumHistory));
-    this.els.spectrumNoise.setAttribute('points', toPoints(sim.noiseHistory));
+    this.els.spectrumLine.setAttribute('points', toPoints(this.fx.spectrumHistory));
+    this.els.spectrumNoise.setAttribute('points', toPoints(this.fx.noiseHistory));
 
     const activeJammers = sim.enemies.filter((e) => !e.hijacked && e.type === 'jammer' && e.jamDisabled <= 0).length;
     const linkPct = Math.max(38, 100 - activeJammers * 18);
@@ -709,7 +712,7 @@ export class HudController {
   }
 
   syncEventLog() {
-    const logs = this.sim.logs;
+    const logs = this.fx.logs;
     const headId = logs[0]?.id ?? -1;
     if (headId === this.lastLogHeadId) return;
     this.lastLogHeadId = headId;

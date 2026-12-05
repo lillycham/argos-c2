@@ -40,9 +40,13 @@ const src = (f) => new URL(`../src/${f}`, import.meta.url).href;
 const { Simulation, PHASES } = await import(src('sim/index.js'));
 const { TacticalRenderer } = await import(src('renderer.js'));
 const { SCENARIOS } = await import(src('config.js'));
+const { EffectsLayer } = await import(src('fx.js'));
 
 // ---- Stress scenario: full fleet, 4 relays, ~45 live hostiles ----
-const sim = new Simulation(null);
+// fx listens as in the game: it draws Math.random for debris and the spectrum trace, so
+// leaving it out would shift the seeded sequence and the fingerprint.
+const fx = new EffectsLayer();
+const sim = new Simulation([fx.handle]);
 sim.startOperation(SCENARIOS[0]);
 sim.req = 1e6;
 const kinds = ['anvil', 'hornet', 'vanguard', 'spectre'];
@@ -136,7 +140,7 @@ for (const phase of PHASES) {
 const renderer = new TacticalRenderer(stubCanvas(), stubCanvas());
 renderer.resize(1400, 900);
 const ui = { activeTool: 'task', cursorInCanvas: true, wx: 500, wy: 500, dragFlightId: null };
-renderer.render(sim, ui); // warm caches (and the static layer)
+renderer.render(sim, fx, ui); // warm caches (and the static layer)
 
 const total = () => {
   let t = 0;
@@ -155,7 +159,7 @@ for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(renderer))) 
   };
 }
 counts.clear();
-renderer.render(sim, ui);
+renderer.render(sim, fx, ui);
 
 console.log(`\ncanvas calls per render: ${total()}`);
 const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);

@@ -23,6 +23,7 @@ export class TacticalRenderer {
     this.viewH = 1;
     this.dpr = 1;
     this.sweepGradients = new Map();
+    this.fx = null;
   }
 
   setTheme(theme) {
@@ -125,16 +126,18 @@ export class TacticalRenderer {
     ctx.restore();
   }
 
-  render(sim, uiState) {
+  // fx: the EffectsLayer (floaters, impulses, beams, debris, worm arcs, screen shake).
+  render(sim, fx, uiState) {
+    this.fx = fx;
     const ctx = this.ctx;
     const P = THEMES[this.theme];
     const sources = this.sensorSources(sim);
 
     let shakeX = 0;
     let shakeY = 0;
-    if (sim.screenShake > 0.1) {
-      shakeX = (Math.random() - 0.5) * sim.screenShake;
-      shakeY = (Math.random() - 0.5) * sim.screenShake;
+    if (fx.screenShake > 0.1) {
+      shakeX = (Math.random() - 0.5) * fx.screenShake;
+      shakeY = (Math.random() - 0.5) * fx.screenShake;
     }
 
     ctx.save();
@@ -528,7 +531,7 @@ export class TacticalRenderer {
   }
 
   drawDebris(ctx, sim, P) {
-    if (sim.debris.length === 0) return;
+    if (this.fx.debris.length === 0) return;
     const cross = (db) => {
       const s = Math.min(6, db.size * 0.55);
       ctx.moveTo(db.x - s, db.y - s);
@@ -542,9 +545,9 @@ export class TacticalRenderer {
     // Settled debris share one alpha and one path; only the fading tail is drawn singly.
     ctx.globalAlpha = 0.65;
     ctx.beginPath();
-    for (const db of sim.debris) if (db.life >= 4) cross(db);
+    for (const db of this.fx.debris) if (db.life >= 4) cross(db);
     ctx.stroke();
-    for (const db of sim.debris) {
+    for (const db of this.fx.debris) {
       if (db.life >= 4) continue;
       ctx.globalAlpha = (db.life / 4) * 0.65;
       ctx.beginPath();
@@ -1146,9 +1149,9 @@ export class TacticalRenderer {
   }
 
   drawWormArcs(ctx, sim, P) {
-    if (sim.wormArcs.length === 0) return;
+    if (this.fx.wormArcs.length === 0) return;
     ctx.save();
-    for (const arc of sim.wormArcs) {
+    for (const arc of this.fx.wormArcs) {
       const a = arc.life / arc.maxLife;
       const mx = (arc.x1 + arc.x2) * 0.5 + (arc.y2 - arc.y1) * 0.14;
       const my = (arc.y1 + arc.y2) * 0.5 - (arc.x2 - arc.x1) * 0.14;
@@ -1170,7 +1173,7 @@ export class TacticalRenderer {
   }
 
   drawBeams(ctx, sim, P) {
-    for (const b of sim.beams) {
+    for (const b of this.fx.beams) {
       const pts = b.points;
       if (!pts || pts.length < 2) continue;
       const a = b.life / b.maxLife;
@@ -1214,7 +1217,7 @@ export class TacticalRenderer {
   }
 
   drawImpulses(ctx, sim, P) {
-    for (const imp of sim.impulses) {
+    for (const imp of this.fx.impulses) {
       const t = 1 - imp.life / imp.maxLife;
       const r = imp.r + (imp.maxR - imp.r) * (1 - Math.pow(1 - t, 3));
       const color =
@@ -1258,7 +1261,7 @@ export class TacticalRenderer {
     ctx.save();
     ctx.font = '700 9.5px "SF Mono", Menlo, monospace';
     ctx.textAlign = 'center';
-    for (const f of sim.floaters) {
+    for (const f of this.fx.floaters) {
       const alpha = Math.min(1, (f.life / f.maxLife) * 1.4);
       ctx.globalAlpha = alpha;
       ctx.fillStyle =

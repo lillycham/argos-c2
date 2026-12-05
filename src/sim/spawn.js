@@ -4,7 +4,7 @@ import { WORLD, ENEMY_CLASSES, AIRFRAME_CLASSES } from '../config.js';
 import { droneMaxAmmo } from '../rules.js';
 import { clamp, dist } from './util.js';
 import { getFlight } from './queries.js';
-import { log, triggerAlert, addFloater } from './effects.js';
+import { emit } from './events.js';
 
 export function spawnRelay(sim, x, y, initial = false) {
   const num = String(sim.nextRelayNum++).padStart(2, '0');
@@ -24,10 +24,7 @@ export function spawnRelay(sim, x, y, initial = false) {
   sim.relays.push(relay);
   if (!initial) {
     sim.stats.relaysDeployed++;
-    sim.impulses.push({ x: relay.x, y: relay.y, r: 8, maxR: relay.sensorRadius, life: 0.75, maxLife: 0.75, kind: 'relay' });
-    addFloater(sim, relay.x, relay.y - 16, `${relay.id} ONLINE`, 'friendly');
-    log(sim, 'SYS', `${relay.id} DEPLOYED — CLICK NODE TO FIT OPTICAL / FARP / ECCM`);
-    sim.audio?.playDeploy();
+    emit(sim, 'relay-deployed', { relay });
   }
   return relay;
 }
@@ -78,9 +75,7 @@ export function spawnDrone(sim, airframe = 'anvil', flightId = null, initial = f
   };
   sim.drones.push(drone);
   if (!initial) {
-    addFloater(sim, sim.hub.x, sim.hub.y - 24, `${drone.id} → ${fl.id}`, 'friendly');
-    log(sim, 'OPS', `COMMISSIONED ${drone.id} (${def.name}) ASSIGNED TO FLIGHT ${fl.id}`);
-    sim.audio?.playDeploy();
+    emit(sim, 'drone-commissioned', { drone, def });
   }
   return drone;
 }
@@ -159,19 +154,7 @@ export function spawnEnemy(sim, type, angle, overrideX = null, overrideY = null,
   sim.enemies.push(enemy);
   sim.stats.peakTracks = Math.max(sim.stats.peakTracks, sim.enemies.length);
 
-  if (!hijacked) {
-    if (type === 'missile') {
-      triggerAlert(sim, 'TERMINAL VECTOR', `${id} SUPERSONIC CRUISE DETECTED — INTERCEPT IMMEDIATELY`, 'danger', 4.2);
-      log(sim, 'WARN', `HIGH-SPEED TRACK ${id} [STRIKE-M] LOCKED ON COMMAND HUB`);
-      sim.audio?.playAlert();
-    } else if (type === 'carrier') {
-      triggerAlert(sim, 'HALE CONTACT', `${id} STEALTH MOTHERSHIP ENTERING PERIMETER`, 'danger', 4.2);
-      log(sim, 'WARN', `HEAVY CONTACT ${id} [CARRIER-H] DEPLOYING SWARM PODS`);
-      sim.audio?.playAlert();
-    } else if (type === 'jammer') {
-      log(sim, 'EW', `RF DENIAL EMITTER ${id} [DECOY-EW] DETECTED IN SECTOR`);
-    }
-  }
+  if (!hijacked) emit(sim, 'contact', { enemy });
   return enemy;
 }
 
@@ -193,51 +176,5 @@ export function killEnemy(sim, enemy, cause = 'intercept') {
     else if (cause === 'dew') sim.stats.dewKills++;
   }
 
-  const colorKind = cause === 'ew' ? 'ew' : cause === 'cyber' ? 'hijacked' : cause === 'flak' ? 'flak' : 'kill';
-  sim.impulses.push({
-    x: enemy.x,
-    y: enemy.y,
-    r: 4,
-    maxR: enemy.type === 'carrier' ? 56 : enemy.type === 'missile' ? 40 : 24,
-    life: 0.48,
-    maxLife: 0.48,
-    kind: colorKind,
-  });
-
-  sim.debris.push({
-    x: enemy.x,
-    y: enemy.y,
-    rot: Math.random() * Math.PI * 2,
-    life: 14,
-    maxLife: 14,
-    size: enemy.radius * 1.4,
-  });
-  if (sim.debris.length > 48) sim.debris.shift();
-
-  if (!enemy.hijacked) {
-    const label =
-      cause === 'ew'
-        ? `EW KILL +${enemy.reward}`
-        : cause === 'flak'
-          ? `FLAK +${enemy.reward}`
-          : `SPLASH +${enemy.reward}`;
-    addFloater(sim, enemy.x, enemy.y - 10, label, cause === 'ew' || cause === 'flak' ? 'ew' : 'friendly');
-  }
-
-  if (enemy.type === 'carrier' || enemy.type === 'missile') {
-    sim.screenShake = Math.max(sim.screenShake, enemy.type === 'carrier' ? 7 : 4.5);
-    log(sim, 'OPS', `HIGH-VALUE SPLASH: ${enemy.id} [${enemy.code}] NEUTRALIZED (+${enemy.reward} REQ)`);
-    sim.audio?.playHeavySplash();
-  } else if (cause !== 'ew' && cause !== 'flak') {
-    sim.audio?.playSplash();
-  }
-}
-
-export function recordTrail(sim, entity, dt, maxLen) {
-  entity.trailAccum += dt;
-  if (entity.trailAccum >= 0.06) {
-    entity.trailAccum = 0;
-    entity.trail.push({ x: entity.x, y: entity.y });
-    if (entity.trail.length > maxLen) entity.trail.shift();
-  }
+  emit(sim, 'kill', { enemy, cause });
 }

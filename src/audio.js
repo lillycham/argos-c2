@@ -40,6 +40,49 @@ function makeSaturationCurve(drive = 12) {
   return curve;
 }
 
+// Simulation event -> sound. Only events that make a sound appear here.
+const SIM_SOUNDS = {
+  boot: (a) => a.playBoot(),
+  denied: (a) => a.playDenied(),
+  'flight-selected': (a) => a.playClick(),
+  'roe-changed': (a) => a.playClick(),
+  'anchor-repositioned': (a) => a.playClick(),
+  'drone-reassigned': (a) => a.playClick(),
+  'early-scramble': (a) => a.playClick(),
+  'wings-rebalanced': (a) => a.playLock(),
+  'intercept-tasked': (a) => a.playLock(),
+  'relay-deployed': (a) => a.playDeploy(),
+  'drone-commissioned': (a) => a.playDeploy(),
+  'relay-retrofit': (a) => a.playUpgrade(),
+  upgrade: (a) => a.playUpgrade(),
+  repair: (a) => a.playUpgrade(),
+  'ew-burst-done': (a) => a.playEW(),
+  'worm-launched': (a) => a.playCyberStart(),
+  'worm-complete': (a) => a.playCyberSuccess(),
+  'dew-sweep': (a) => a.playLaser(),
+  'dew-beam': (a, ev) => {
+    if (!ev.heavy && !ev.lethal) a.playLaserSoft();
+  },
+  'missile-launched': (a) => a.playHit(),
+  'flak-burst': (a, ev) => {
+    if (ev.hits > 0) a.playSplash();
+  },
+  strike: (a, ev) => {
+    if (ev.weapon === 'kinetic' && !ev.lethal) a.playHit();
+  },
+  kill: (a, ev) => {
+    const t = ev.enemy.type;
+    if (t === 'carrier' || t === 'missile') a.playHeavySplash();
+    else if (ev.cause !== 'ew' && ev.cause !== 'flak') a.playSplash();
+  },
+  impact: (a) => a.playBreach(),
+  contact: (a, ev) => {
+    if (ev.enemy.type === 'missile' || ev.enemy.type === 'carrier') a.playAlert();
+  },
+  'phase-start': (a) => a.playWaveStart(),
+  'phase-clear': (a) => a.playPhaseClear(),
+};
+
 export class TacticalAudio {
   constructor() {
     this.ctx = null;
@@ -61,6 +104,12 @@ export class TacticalAudio {
     this.nextStepTime = 0;
     this.stepIndex = 0;
     this.lastIntensity = 0.05;
+  }
+
+  // Listener for Simulation events.
+  onSimEvent(ev) {
+    const play = SIM_SOUNDS[ev.type];
+    if (play) play(this, ev);
   }
 
   ensureContext() {

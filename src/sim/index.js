@@ -1,10 +1,11 @@
-// ARGOS // OS — Simulation: world state, the step pipeline and the public command surface
+// ARGOS // OS — Simulation: world state, the step pipeline and the public command surface.
+// The simulation changes only game state. It reports what happens as events (see events.js);
+// presentation (fx.js) and audio listen to them.
 
 import { FLIGHT_DEFS, SCENARIOS, WORLD } from '../config.js';
 import { ciwsStats, cyberStats } from '../rules.js';
-import { clamp } from './util.js';
 import { commandAegisDEW, commandCyberHijack, commandDeployEW, commandDeployRelay, commandTaskTarget, commissionAirframe, purchaseUpgrade, retrofitRelay, scrambleNextWaveEarly } from './commands.js';
-import { log, updateEffects } from './effects.js';
+import { emit } from './events.js';
 import { assignDroneFlight, cycleFlightRoe, moveFlightAnchor, rebalanceFlights, setActiveFlight } from './flights.js';
 import { getEntityById, getFlight, getThreatcon, isInCyberRange, pickEntityAt, pickFlightAnchorAt } from './queries.js';
 import { spawnDrone, spawnEnemy, spawnRelay } from './spawn.js';
@@ -29,37 +30,6 @@ function tickClocks(sim, dt, rawDt) {
     if (sim.toolCooldowns[k] > 0) sim.toolCooldowns[k] = Math.max(0, sim.toolCooldowns[k] - dt);
   }
   if (sim.exfilTimer > 0) sim.exfilTimer = Math.max(0, sim.exfilTimer - dt);
-  if (sim.screenShake > 0) sim.screenShake = Math.max(0, sim.screenShake - rawDt * 22);
-  if (sim.alert) {
-    sim.alert.timer -= rawDt;
-    if (sim.alert.timer <= 0) sim.alert = null;
-  }
-}
-
-function sampleSpectrum(sim, dt, rawDt) {
-  sim.spectrumSampleAccum += rawDt;
-  if (sim.spectrumSampleAccum < 0.18) return;
-  sim.spectrumSampleAccum = 0;
-  const activeHostiles = sim.enemies.filter((e) => !e.hijacked).length;
-  const activeJammers = sim.enemies.filter((e) => !e.hijacked && e.type === 'jammer' && e.jamDisabled <= 0).length;
-  const sig = clamp(
-    0.16 +
-      activeHostiles * 0.032 +
-      sim.ewFields.length * 0.22 +
-      sim.cyberOps.length * 0.25 +
-      (Math.random() - 0.5) * 0.14,
-    0.08,
-    0.96
-  );
-  const noise = clamp(
-    0.08 + activeJammers * 0.26 + sim.ewFields.length * 0.12 + Math.random() * 0.08,
-    0.05,
-    0.92
-  );
-  sim.spectrumHistory.push(sig);
-  sim.spectrumHistory.shift();
-  sim.noiseHistory.push(noise);
-  sim.noiseHistory.shift();
 }
 
 const whilePlaying = (fn) => (sim, dt) => {
@@ -68,6 +38,7 @@ const whilePlaying = (fn) => (sim, dt) => {
 
 // One simulation step, in order. Each phase is (sim, dt, rawDt) => void, where dt includes
 // time dilation and rawDt does not. Exported so tools (the bench) can wrap phases.
+// Listeners get 'step-begin' before the first phase and 'step-end' after the last.
 export const PHASES = [
   ['clocks', tickClocks],
   ['waves', whilePlaying(updateWaves)],
@@ -78,13 +49,12 @@ export const PHASES = [
   ['projectiles', updateProjectiles],
   ['hubDew', whilePlaying(updateHubDEW)],
   ['mesh', updateMeshGraph],
-  ['effects', updateEffects],
-  ['spectrum', sampleSpectrum],
 ];
 
 export class Simulation {
-  constructor(audio) {
-    this.audio = audio;
+  // listeners: functions (event, sim) => void, called synchronously for every event.
+  constructor(listeners = []) {
+    this.listeners = [...listeners];
     this.scenario = SCENARIOS[0];
     this.reset(this.scenario, 'menu');
   }
@@ -148,16 +118,10 @@ export class Simulation {
     this.projectiles = []; // V-04 Vanguard standoff micro-missiles
     this.ewFields = [];
     this.cyberOps = [];
-    this.wormArcs = [];
-    this.beams = [];
-    this.impulses = [];
-    this.floaters = [];
-    this.debris = [];
     this.meshEdges = [];
 
     this.toolCooldowns = { task: 0, ew: 0, cyber: 0, relay: 0, dew: 0 };
     this.exfilTimer = 0;
-    this.screenShake = 0;
 
     // Wave / operational phase state
     this.wave = 0;
@@ -184,22 +148,17 @@ export class Simulation {
 
     this.selectedId = null;
     this.hoveredId = null;
-    this.logs = [];
-    this.alert = null;
-    this.spectrumHistory = new Array(48).fill(0.14);
-    this.noiseHistory = new Array(48).fill(0.08);
-    this.spectrumSampleAccum = 0;
 
-    log(this, 'SYS', `ARGOS // OS INITIALIZED — ${scenario.sector}`);
-    log(this, 'SYS', `3 FLIGHTS ONLINE (${this.drones.length} UAS) // ${this.relays.length} SENTRY RELAYS`);
-    if (mode === 'playing') {
-      log(this, 'OPS', `OPERATION ${scenario.name} COMMENCING. DRAG A/B/C PINS TO POSITION FLIGHTS.`);
-    }
+    emit(this, 'reset');
+  }
+
+  on(listener) {
+    this.listeners.push(listener);
   }
 
   startOperation(scenario) {
     this.reset(scenario, 'playing');
-    this.audio?.playBoot();
+    emit(this, 'boot');
   }
 
   continueEndless() {
@@ -207,7 +166,7 @@ export class Simulation {
     this.endless = true;
     this.mode = 'playing';
     this.waveCountdown = 4.5;
-    log(this, 'OPS', 'ENDLESS ESCALATION AUTHORIZED — HOSTILE TEMPO UNBOUNDED.');
+    emit(this, 'endless');
   }
 
   step(rawDt) {
@@ -219,18 +178,16 @@ export class Simulation {
       for (const r of this.relays) {
         r.radarAngle = (r.radarAngle + rawDt * 0.75) % (Math.PI * 2);
       }
-      updateEffects(this, rawDt);
+      emit(this, 'step-end', { dt: rawDt, rawDt, frozen: true });
       return;
     }
 
+    emit(this, 'step-begin', { dt, rawDt });
     for (let i = 0; i < PHASES.length; i++) PHASES[i][1](this, dt, rawDt);
+    emit(this, 'step-end', { dt, rawDt, frozen: false });
   }
 
   // ---- Public surface used by the UI (thin wrappers over the system modules) ----
-
-  log(...args) {
-    return log(this, ...args);
-  }
 
   getFlight(...args) {
     return getFlight(this, ...args);

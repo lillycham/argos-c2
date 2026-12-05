@@ -1,8 +1,8 @@
 // ARGOS // OS — Hostile and hijacked track behaviour
 
-import { clamp, dist, angleDiff } from './util.js';
-import { log, triggerAlert, addFloater } from './effects.js';
-import { spawnEnemy, killEnemy, recordTrail } from './spawn.js';
+import { clamp, dist, angleDiff, recordTrail } from './util.js';
+import { emit } from './events.js';
+import { spawnEnemy, killEnemy } from './spawn.js';
 
 export function updateEnemies(sim, dt) {
   const activeJammers = sim.enemies.filter(
@@ -45,8 +45,7 @@ export function updateEnemies(sim, dt) {
         if (bestD < e.radius + prey.radius + 9) {
           const ramDmg = e.type === 'jammer' ? 62 : e.type === 'lm' ? 40 : 24;
           prey.hp -= ramDmg;
-          addFloater(sim, prey.x, prey.y - 12, `ROGUE HIT -${ramDmg}`, 'hijacked');
-          sim.impulses.push({ x: prey.x, y: prey.y, r: 4, maxR: 26, life: 0.35, maxLife: 0.35, kind: 'cyber' });
+          emit(sim, 'rogue-hit', { prey, damage: ramDmg });
           if (prey.hp <= 0) killEnemy(sim, prey, 'cyber');
           killEnemy(sim, e, 'cyber');
           continue;
@@ -58,7 +57,7 @@ export function updateEnemies(sim, dt) {
         e.x += e.vx * dt;
         e.y += e.vy * dt;
       }
-      recordTrail(sim, e, dt, 18);
+      recordTrail(e, dt, 18);
       continue;
     }
 
@@ -97,7 +96,7 @@ export function updateEnemies(sim, dt) {
             const podAng = e.heading + (p - 1) * 0.6;
             spawnEnemy(sim, 'swarm', podAng, e.x + Math.cos(podAng) * 14, e.y + Math.sin(podAng) * 14);
           }
-          addFloater(sim, e.x, e.y - 18, 'SWARM POD LAUNCHED', 'hostile');
+          emit(sim, 'pod-launch', { carrier: e });
         }
       }
     } else if (e.type === 'jammer') {
@@ -182,7 +181,7 @@ export function updateEnemies(sim, dt) {
       }
     }
 
-    recordTrail(sim, e, dt, e.type === 'missile' ? 28 : 16);
+    recordTrail(e, dt, e.type === 'missile' ? 28 : 16);
 
     // Impact check against objective
     const impactDist = targetObj.kind === 'hub' ? 26 : 18;
@@ -190,26 +189,17 @@ export function updateEnemies(sim, dt) {
       targetObj.hp = Math.max(0, targetObj.hp - e.damage);
       sim.stats.hostileBreaches++;
       sim.stats.damageTaken += e.damage;
-      sim.screenShake = Math.max(sim.screenShake, e.type === 'missile' ? 10 : 5);
-      sim.impulses.push({ x: targetObj.x, y: targetObj.y, r: 8, maxR: 52, life: 0.55, maxLife: 0.55, kind: 'breach' });
-      addFloater(sim, targetObj.x, targetObj.y - 20, `IMPACT -${e.damage}`, 'hostile');
-      sim.audio?.playBreach();
+      const destroyed = targetObj.kind === 'relay' && targetObj.hp <= 0;
+      emit(sim, 'impact', { enemy: e, target: targetObj, destroyed });
 
-      if (targetObj.kind === 'relay') {
-        if (targetObj.hp <= 0) {
-          sim.relays = sim.relays.filter((r) => r.id !== targetObj.id);
-          log(sim, 'WARN', `${targetObj.id} DESTROYED — SENSOR MESH DEGRADED`);
-          triggerAlert(sim, 'NODE LOST', `${targetObj.id} OFFLINE — RADAR BLIND SPOT CREATED`, 'danger', 3.4);
-        } else {
-          log(sim, 'WARN', `${targetObj.id} HIT BY ${e.id} (-${e.damage} HP)`);
-        }
-      } else {
-        log(sim, 'WARN', `PERIMETER BREACH: ${e.id} [${e.code}] IMPACTED HUB (-${e.damage}%)`);
+      if (destroyed) {
+        sim.relays = sim.relays.filter((r) => r.id !== targetObj.id);
+      } else if (targetObj.kind === 'hub') {
         if (sim.hub.hp <= 0 && sim.mode === 'playing') {
           sim.mode = 'defeat';
-          log(sim, 'WARN', 'COMMAND HUB INTEGRITY CRITICAL — C2 LINK SEVERED');
+          emit(sim, 'defeat');
         } else if (sim.hub.hp <= 35) {
-          triggerAlert(sim, 'HULL CRITICAL', `COMMAND HUB INTEGRITY AT ${Math.round(sim.hub.hp)}%`, 'danger', 3.5);
+          emit(sim, 'hull-critical', { hp: sim.hub.hp });
         }
       }
       const eIdx = sim.enemies.indexOf(e);

@@ -2,10 +2,10 @@
 
 import { WORLD, AIRFRAME_CLASSES } from '../config.js';
 import { swarmStats } from '../rules.js';
-import { clamp, dist, angleDiff } from './util.js';
+import { clamp, dist, angleDiff, recordTrail } from './util.js';
 import { getFlight, getEntityById, getNearestRearmNode } from './queries.js';
-import { addFloater } from './effects.js';
-import { killEnemy, recordTrail } from './spawn.js';
+import { emit } from './events.js';
+import { killEnemy } from './spawn.js';
 
 export function updateDrones(sim, dt) {
   const swarm = swarmStats(sim.upgrades.ai);
@@ -57,7 +57,7 @@ export function updateDrones(sim, dt) {
       d.vy = Math.sin(d.heading) * maxSpeed;
       d.x = clamp(d.x + d.vx * dt, 24, WORLD.width - 24);
       d.y = clamp(d.y + d.vy * dt, 24, WORLD.height - 24);
-      recordTrail(sim, d, dt, 18);
+      recordTrail(d, dt, 18);
       continue;
     }
 
@@ -108,7 +108,7 @@ export function updateDrones(sim, dt) {
       d.vy = Math.sin(d.heading) * maxSpeed * 1.15;
       d.x += d.vx * dt;
       d.y += d.vy * dt;
-      recordTrail(sim, d, dt, 14);
+      recordTrail(d, dt, 14);
       if (dist(d.x, d.y, pad.x, pad.y) < 20) {
         d.state = 'REARM';
         d.rearmTimer = pad.kind === 'relay' ? rearmDuration * 0.85 : rearmDuration;
@@ -239,7 +239,7 @@ export function updateDrones(sim, dt) {
             life: 2.2,
             trail: [{ x: d.x, y: d.y }],
           });
-          sim.audio?.playHit();
+          emit(sim, 'missile-launched', { drone: d });
         }
       } else {
         // ---- V-01 ANVIL (KINETIC) & V-02 HORNET (PROXIMITY AIRBURST FLAK) ----
@@ -274,7 +274,6 @@ export function updateDrones(sim, dt) {
             // Proximity Airburst Flak AoE!
             const blastR = swarm.hornetBlastRadius;
             const blastDmg = swarm.hornetDamage;
-            sim.impulses.push({ x: target.x, y: target.y, r: 6, maxR: blastR, life: 0.36, maxLife: 0.36, kind: 'flak' });
             let hitCount = 0;
             for (const en of [...sim.enemies]) {
               if (!sim.enemies.includes(en) || en.hijacked) continue;
@@ -286,7 +285,7 @@ export function updateDrones(sim, dt) {
                 }
               }
             }
-            if (hitCount > 0) sim.audio?.playSplash();
+            emit(sim, 'flak-burst', { x: target.x, y: target.y, radius: blastR, hits: hitCount });
             if (!sim.enemies.includes(target)) {
               d.targetId = null;
               d.priorityTargetId = null;
@@ -298,16 +297,13 @@ export function updateDrones(sim, dt) {
             const rawDmg = swarm.anvilDamage;
             const strikeDmg = target.type === 'missile' ? Math.round(rawDmg * af.missileMult) : rawDmg;
             target.hp -= strikeDmg;
-            sim.impulses.push({ x: target.x, y: target.y, r: 3, maxR: 18, life: 0.25, maxLife: 0.25, kind: 'lock' });
+            emit(sim, 'strike', { target, damage: strikeDmg, weapon: 'kinetic', lethal: target.hp <= 0 });
             if (target.hp <= 0) {
               killEnemy(sim, target, 'intercept');
               d.targetId = null;
               d.priorityTargetId = null;
               d.pipX = null;
               d.pipY = null;
-            } else {
-              addFloater(sim, target.x, target.y - 11, `-${strikeDmg}`, 'friendly');
-              sim.audio?.playHit();
             }
           }
         }
@@ -353,6 +349,6 @@ export function updateDrones(sim, dt) {
 
     d.x = clamp(d.x, 18, WORLD.width - 18);
     d.y = clamp(d.y, 18, WORLD.height - 18);
-    recordTrail(sim, d, dt, 16);
+    recordTrail(d, dt, 16);
   }
 }

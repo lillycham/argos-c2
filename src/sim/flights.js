@@ -3,12 +3,12 @@
 import { WORLD, FLIGHT_ROES } from '../config.js';
 import { clamp } from './util.js';
 import { getFlight } from './queries.js';
-import { log } from './effects.js';
+import { emit } from './events.js';
 
 export function setActiveFlight(sim, flightId) {
   if (sim.flights.some((f) => f.id === flightId)) {
     sim.activeFlightId = flightId;
-    sim.audio?.playClick();
+    emit(sim, 'flight-selected', { flightId });
   }
 }
 
@@ -18,8 +18,7 @@ export function cycleFlightRoe(sim, flightId) {
   const idx = FLIGHT_ROES.findIndex((r) => r.id === fl.roe);
   const next = FLIGHT_ROES[(idx + 1) % FLIGHT_ROES.length];
   fl.roe = next.id;
-  log(sim, 'OPS', `FLIGHT ${fl.id} ROE → ${next.id} (${next.desc})`);
-  sim.audio?.playClick();
+  emit(sim, 'roe-changed', { flight: fl, roe: next });
 }
 
 export function moveFlightAnchor(sim, flightId, x, y, radius = null) {
@@ -30,7 +29,7 @@ export function moveFlightAnchor(sim, flightId, x, y, radius = null) {
   if (radius !== null) {
     fl.radius = clamp(radius, 145, 290);
   }
-  sim.impulses.push({ x: fl.x, y: fl.y, r: 10, maxR: 48, life: 0.35, maxLife: 0.35, kind: 'lock' });
+  emit(sim, 'anchor-moved', { flight: fl });
 }
 
 export function assignDroneFlight(sim, droneId, flightId) {
@@ -42,8 +41,7 @@ export function assignDroneFlight(sim, droneId, flightId) {
     d.targetId = null;
     d.state = 'CAP';
   }
-  log(sim, 'OPS', `${d.id} REASSIGNED → FLIGHT ${flightId}`);
-  sim.audio?.playClick();
+  emit(sim, 'drone-reassigned', { drone: d, flightId });
   return true;
 }
 
@@ -70,13 +68,9 @@ export function rebalanceFlights(sim) {
     }
   });
 
-  for (const fl of sim.flights) {
-    sim.impulses.push({ x: fl.x, y: fl.y, r: 8, maxR: 44, life: 0.4, maxLife: 0.4, kind: 'lock' });
-  }
   const counts = flightIds
     .map((id) => `${id[0]}:${sim.drones.filter((d) => d.flightId === id).length}`)
     .join(' / ');
-  log(sim, 'OPS', `WINGS REBALANCED (${counts}) — ${moved} AIRFRAME${moved === 1 ? '' : 'S'} REASSIGNED`);
-  sim.audio?.playLock();
+  emit(sim, 'wings-rebalanced', { counts, moved });
   return true;
 }

@@ -3,7 +3,7 @@
 import { ciwsStats, cyberStats, isHijackable } from '../rules.js';
 import { dist, angleDiff } from './util.js';
 import { findDewPath } from './queries.js';
-import { log, triggerAlert, addFloater, fireLaserBeam } from './effects.js';
+import { emit } from './events.js';
 import { spawnEnemy, killEnemy } from './spawn.js';
 
 export function updateEWFields(sim, dt) {
@@ -42,7 +42,7 @@ export function updateCyberOps(sim, dt) {
       e.spoofTimer = 0;
       e.speed *= 1.32;
       sim.stats.cyberHijacks++;
-      addFloater(sim, e.x, e.y - 14, 'IFF FLIPPED', 'hijacked');
+      emit(sim, 'iff-flipped', { enemy: e });
     };
 
     const flippedList = [];
@@ -73,14 +73,7 @@ export function updateCyberOps(sim, dt) {
         flipUnit(nextHost);
         flippedList.push(nextHost);
         frontier.push(nextHost);
-        sim.wormArcs.push({
-          x1: src.x,
-          y1: src.y,
-          x2: nextHost.x,
-          y2: nextHost.y,
-          life: 1.15,
-          maxLife: 1.15,
-        });
+        emit(sim, 'worm-hop', { from: src, to: nextHost });
         hopsLeft--;
       }
     }
@@ -108,7 +101,7 @@ export function updateCyberOps(sim, dt) {
         c.podDisabledTimer = 10.5;
         c.hp -= 38;
         carriersRooted++;
-        addFloater(sim, c.x, c.y - 20, 'POD BAY ROOTED', 'hijacked');
+        emit(sim, 'carrier-rooted', { carrier: c });
         // Force carrier to eject 2 compromised friendly drones!
         for (let k = 0; k < 2; k++) {
           const ang = Math.random() * Math.PI * 2;
@@ -120,24 +113,16 @@ export function updateCyberOps(sim, dt) {
 
     // SIGINT REQ Extraction + Full OPFOR Telemetry Exfiltration
     const sigintReq = flippedList.length * 12 + carriersRooted * 35;
-    if (sigintReq > 0) {
-      sim.req += sigintReq;
-      addFloater(sim, op.x, op.y - 28, `+${sigintReq} REQ SIGINT`, 'hijacked');
-    }
+    if (sigintReq > 0) sim.req += sigintReq;
 
     sim.exfilTimer = Math.max(sim.exfilTimer, cyber.exfilDuration);
-    sim.impulses.push({ x: op.x, y: op.y, r: 12, maxR: op.r * 1.25, life: 0.65, maxLife: 0.65, kind: 'cyber' });
-    log(sim, 
-      'CYB',
-      `WORM PROPAGATED: ${flippedList.length} FLIPPED${spoofedCount ? `, ${spoofedCount} GPS-SPOOFED` : ''}${carriersRooted ? `, ${carriersRooted} CARRIER ROOTED` : ''} (+${sigintReq} REQ)`
-    );
-    triggerAlert(sim, 
-      'MESH COMPROMISE',
-      `${flippedList.length} UNITS HIJACKED · ${spoofedCount} SPOOFED · +${sigintReq} REQ`,
-      'cyber',
-      3.4
-    );
-    sim.audio?.playCyberSuccess();
+    emit(sim, 'worm-complete', {
+      op,
+      flipped: flippedList.length,
+      spoofed: spoofedCount,
+      rooted: carriersRooted,
+      sigint: sigintReq,
+    });
     sim.cyberOps.splice(i, 1);
   }
 }
@@ -174,12 +159,8 @@ export function updateProjectiles(sim, dt) {
 
     if (tgt && dist(p.x, p.y, tgt.x, tgt.y) <= tgt.radius + 9) {
       tgt.hp -= p.damage;
-      sim.impulses.push({ x: tgt.x, y: tgt.y, r: 3, maxR: 16, life: 0.22, maxLife: 0.22, kind: 'lock' });
-      if (tgt.hp <= 0) {
-        killEnemy(sim, tgt, 'intercept');
-      } else {
-        addFloater(sim, tgt.x, tgt.y - 10, `-${p.damage}`, 'friendly');
-      }
+      emit(sim, 'strike', { target: tgt, damage: p.damage, weapon: 'missile', lethal: tgt.hp <= 0 });
+      if (tgt.hp <= 0) killEnemy(sim, tgt, 'intercept');
       sim.projectiles.splice(i, 1);
     }
   }
@@ -210,23 +191,8 @@ export function updateHubDEW(sim, dt) {
 
   const { enemy: target, path } = candidates[0];
   const dmg = ciws.damage;
-  fireLaserBeam(sim, path.points, false);
-  if (path.viaRelay) {
-    sim.impulses.push({
-      x: path.viaRelay.x,
-      y: path.viaRelay.y,
-      r: 4,
-      maxR: 22,
-      life: 0.25,
-      maxLife: 0.25,
-      kind: 'mirror',
-    });
-  }
+  emit(sim, 'dew-beam', { points: path.points, heavy: false, viaRelay: path.viaRelay, lethal: target.hp - dmg <= 0 });
   target.hp -= dmg;
   sim.hub.dewCooldown = ciws.cooldown;
-  if (target.hp <= 0) {
-    killEnemy(sim, target, 'dew');
-  } else {
-    sim.audio?.playLaserSoft();
-  }
+  if (target.hp <= 0) killEnemy(sim, target, 'dew');
 }

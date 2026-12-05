@@ -3,12 +3,14 @@
 import { SCENARIOS, TOOLS, WORLD } from './config.js';
 import { TacticalAudio } from './audio.js';
 import { Simulation } from './sim/index.js';
+import { EffectsLayer } from './fx.js';
 import { TacticalRenderer } from './renderer.js';
 import { HudController } from './hud.js';
 import { PerfMeter } from './perf.js';
 
 const audio = new TacticalAudio();
-const sim = new Simulation(audio);
+const fx = new EffectsLayer();
+const sim = new Simulation([fx.handle, (ev) => audio.onSimEvent(ev)]);
 const canvas = document.getElementById('tactical-canvas');
 const viewport = document.getElementById('viewport');
 const renderer = new TacticalRenderer(canvas, document.getElementById('static-canvas'));
@@ -37,7 +39,7 @@ function selectTool(toolId) {
   audio.playClick();
 }
 
-const hud = new HudController(sim, {
+const hud = new HudController(sim, fx, audio, {
   selectTool,
   commissionAirframe: (airframeId) => {
     if (sim.commissionAirframe(airframeId)) hud.sync(uiState);
@@ -231,7 +233,7 @@ window.addEventListener('pointerup', (ev) => {
   if (moved && sim.mode === 'playing') {
     const fl = sim.getFlight(flId);
     sim.moveFlightAnchor(flId, fl.x, fl.y);
-    sim.log('OPS', `FLIGHT ${flId} CAP ANCHOR POSTED`);
+    fx.log('OPS', `FLIGHT ${flId} CAP ANCHOR POSTED`, sim.simTime);
     audio.playClick();
     hud.sync(uiState);
   }
@@ -310,7 +312,7 @@ function frame(now) {
     const t1 = performance.now();
     audio.updateAmbient(sim, rawDt);
     const t2 = performance.now();
-    renderer.render(sim, uiState);
+    renderer.render(sim, fx, uiState);
     const t3 = performance.now();
 
     let hudMs = 0;
@@ -329,4 +331,4 @@ function frame(now) {
 hud.sync(uiState);
 requestAnimationFrame(frame);
 
-window.__ARGOS__ = { sim, renderer, hud, perf, setTheme, SCENARIOS };
+window.__ARGOS__ = { sim, fx, renderer, hud, perf, setTheme, SCENARIOS };

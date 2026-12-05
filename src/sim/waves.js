@@ -1,6 +1,6 @@
 // ARGOS // OS — Wave design and spawn scheduling
 
-import { log, triggerAlert, addFloater } from './effects.js';
+import { emit } from './events.js';
 import { spawnEnemy } from './spawn.js';
 
 export function startNextWave(sim) {
@@ -70,10 +70,7 @@ export function startNextWave(sim) {
   sim.waveSpawned = 0;
   sim.waveTimer = 0;
 
-  const phaseLabel = String(w).padStart(2, '0');
-  log(sim, 'OPS', `PHASE ${phaseLabel} ACTIVE — ${sim.waveTotalEnemies} HOSTILE CONTACTS INBOUND`);
-  triggerAlert(sim, `PHASE ${phaseLabel}`, `${sim.waveTotalEnemies} UNIDENTIFIED AIRCRAFT ENTERING SECTOR`, 'info', 3.4);
-  sim.audio?.playWaveStart();
+  emit(sim, 'phase-start', { wave: w, count: sim.waveTotalEnemies });
 }
 
 export function updateWaves(sim, dt) {
@@ -97,13 +94,11 @@ export function updateWaves(sim, dt) {
     sim.waveActive = false;
     const waveBonus = 50 + sim.wave * 12;
     sim.req += waveBonus;
-    log(sim, 'OPS', `PHASE ${String(sim.wave).padStart(2, '0')} CLEARED — +${waveBonus} REQ ALLOCATED`);
-    addFloater(sim, sim.hub.x, sim.hub.y - 34, `PHASE CLEARED +${waveBonus} REQ`, 'friendly');
-    sim.audio?.playPhaseClear();
+    emit(sim, 'phase-clear', { wave: sim.wave, bonus: waveBonus });
 
     if (!sim.endless && sim.wave >= sim.totalWaves) {
       sim.mode = 'victory';
-      log(sim, 'SYS', `OPERATION ${sim.scenario.name} COMPLETE — AIRSPACE SECURED`);
+      emit(sim, 'victory');
     } else {
       sim.waveCountdown = 7.5;
     }

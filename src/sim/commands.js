@@ -4,7 +4,7 @@ import { WORLD, AIRFRAME_CLASSES, RELAY_RETROFITS, TOOLS } from '../config.js';
 import { MAX_UPGRADE_LEVEL, REPAIR, airframeCost, ciwsStats, cyberStats, dewSweepStats, droneMaxAmmo, ewStats, isHijackable, upgradeCost } from '../rules.js';
 import { clamp, dist } from './util.js';
 import { isInCyberRange, findDewPath } from './queries.js';
-import { log, triggerAlert, addFloater, fireLaserBeam } from './effects.js';
+import { emit } from './events.js';
 import { moveFlightAnchor } from './flights.js';
 import { spawnRelay, spawnDrone, killEnemy } from './spawn.js';
 
@@ -21,7 +21,7 @@ export function retrofitRelay(sim, relayId, retrofitId) {
   const relay = sim.relays.find((r) => r.id === relayId);
   const def = RELAY_RETROFITS[retrofitId];
   if (!relay || !def || relay.retrofits[retrofitId] || sim.req < def.cost) {
-    sim.audio?.playDenied();
+    emit(sim, 'denied');
     return false;
   }
   sim.req -= def.cost;
@@ -32,18 +32,7 @@ export function retrofitRelay(sim, relayId, retrofitId) {
     relay.hp = 130;
   }
 
-  sim.impulses.push({
-    x: relay.x,
-    y: relay.y,
-    r: 8,
-    maxR: retrofitId === 'mirror' ? def.bounceRange : 78,
-    life: 0.6,
-    maxLife: 0.6,
-    kind: retrofitId === 'mirror' ? 'mirror' : 'relay',
-  });
-  addFloater(sim, relay.x, relay.y - 20, `${def.tag} INSTALLED`, 'friendly');
-  log(sim, 'SYS', `${relay.id} RETROFIT COMPLETE: ${def.name}`);
-  sim.audio?.playUpgrade();
+  emit(sim, 'relay-retrofit', { relay, retrofitId });
   return true;
 }
 
@@ -51,12 +40,12 @@ export function commissionAirframe(sim, airframeId) {
   if (sim.mode !== 'playing') return false;
   const def = AIRFRAME_CLASSES[airframeId];
   if (!def || sim.drones.length >= WORLD.maxFleet) {
-    sim.audio?.playDenied();
+    emit(sim, 'denied');
     return false;
   }
   const cost = airframeCost(def, sim.drones.length);
   if (sim.req < cost) {
-    sim.audio?.playDenied();
+    emit(sim, 'denied');
     return false;
   }
   sim.req -= cost;
@@ -107,26 +96,20 @@ export function commandTaskTarget(sim, x, y) {
       d.targetId = bestEnemy.id;
       d.state = 'ENG';
     }
-    sim.impulses.push({ x: bestEnemy.x, y: bestEnemy.y, r: 28, maxR: 8, life: 0.38, maxLife: 0.38, kind: 'lock' });
-    if (picked.length > 0) {
-      addFloater(sim, bestEnemy.x, bestEnemy.y - 16, `LOCK [${picked.map((d) => d.id).join(',')}]`, 'friendly');
-      log(sim, 'OPS', `SCRAMBLED ${picked.map((d) => d.id).join(', ')} → ${bestEnemy.id} (${bestEnemy.code})`);
-    }
-    sim.audio?.playLock();
+    emit(sim, 'intercept-tasked', { enemy: bestEnemy, drones: picked });
     return true;
   }
 
   // Clicking empty airspace moves the active Flight's persistent anchor pin cleanly
   moveFlightAnchor(sim, sim.activeFlightId, x, y);
-  log(sim, 'OPS', `FLIGHT ${sim.activeFlightId} CAP ANCHOR REPOSITIONED`);
-  sim.audio?.playClick();
+  emit(sim, 'anchor-repositioned', { flightId: sim.activeFlightId });
   return true;
 }
 
 export function commandDeployEW(sim, x, y) {
   const tool = TOOLS.find((t) => t.id === 'ew');
   if (sim.toolCooldowns.ew > 0 || sim.bw < tool.cost) {
-    sim.audio?.playDenied();
+    emit(sim, 'denied');
     return false;
   }
   sim.bw -= tool.cost;
@@ -142,7 +125,7 @@ export function commandDeployEW(sim, x, y) {
     pulse: 0,
   };
   sim.ewFields.push(field);
-  sim.impulses.push({ x: field.x, y: field.y, r: 10, maxR: radius, life: 0.55, maxLife: 0.55, kind: 'ew' });
+  emit(sim, 'ew-burst', { field });
 
   let stunned = 0;
   let shredded = 0;
@@ -160,13 +143,13 @@ export function commandDeployEW(sim, x, y) {
       } else if (e.type === 'jammer') {
         e.jamDisabled = 8.0;
         e.hp -= 18;
-        addFloater(sim, e.x, e.y - 14, 'EW SUPPRESSED', 'ew');
+        emit(sim, 'ew-hit', { enemy: e, effect: 'suppressed' });
         if (e.hp <= 0) killEnemy(sim, e, 'ew');
       } else if (e.type === 'missile') {
         // Deflect terminal guidance off-axis slightly to buy interceptors critical seconds
         e.heading += (Math.random() < 0.5 ? 1 : -1) * 0.62;
         e.hp -= 8;
-        addFloater(sim, e.x, e.y - 14, 'INS DEFLECTED', 'ew');
+        emit(sim, 'ew-hit', { enemy: e, effect: 'deflected' });
         if (e.hp <= 0) killEnemy(sim, e, 'ew');
       } else {
         e.hp -= 7;
@@ -175,21 +158,19 @@ export function commandDeployEW(sim, x, y) {
     }
   }
 
-  log(sim, 'EW', `PULSAR HPM BURST — ${stunned} TRACKS DISRUPTED${shredded ? `, ${shredded} FPV SHREDDED` : ''}`);
-  sim.audio?.playEW();
+  emit(sim, 'ew-burst-done', { stunned, shredded });
   return true;
 }
 
 export function commandCyberHijack(sim, x, y) {
   const tool = TOOLS.find((t) => t.id === 'cyber');
   if (sim.toolCooldowns.cyber > 0 || sim.bw < tool.cost) {
-    sim.audio?.playDenied();
+    emit(sim, 'denied');
     return false;
   }
 
   if (!isInCyberRange(sim, x, y)) {
-    triggerAlert(sim, 'NO UPLINK', 'TARGET OUTSIDE SENSOR MESH — DEPLOY RELAY OR V-03 SPECTRE', 'warn', 2.8);
-    sim.audio?.playDenied();
+    emit(sim, 'denied', { reason: 'no-uplink' });
     return false;
   }
 
@@ -205,8 +186,7 @@ export function commandCyberHijack(sim, x, y) {
     : [];
 
   if (targets.length === 0 && carriersInArc.length === 0) {
-    triggerAlert(sim, 'NO EXPLOIT', 'NO VULNERABLE DATALINKS IN RETICLE (LV.2=EW, LV.3=CARRIER)', 'warn', 2.8);
-    sim.audio?.playDenied();
+    emit(sim, 'denied', { reason: 'no-exploit' });
     return false;
   }
 
@@ -214,7 +194,7 @@ export function commandCyberHijack(sim, x, y) {
   sim.toolCooldowns.cyber = tool.cooldown;
   const exploitLabel = EXPLOIT_CODES[Math.floor(Math.random() * EXPLOIT_CODES.length)];
 
-  sim.cyberOps.push({
+  const op = {
     id: `CYB-${sim.nextId++}`,
     x,
     y,
@@ -224,32 +204,28 @@ export function commandCyberHijack(sim, x, y) {
     targetIds: targets.slice(0, cyber.maxTargets).map((t) => t.id),
     carrierIds: carriersInArc.map((c) => c.id),
     exploitLabel,
-  });
-
-  log(sim, 'CYB', `PHANTOM WORM INIT: ${exploitLabel}`);
-  sim.audio?.playCyberStart();
+  };
+  sim.cyberOps.push(op);
+  emit(sim, 'worm-launched', { op });
   return true;
 }
 
 export function commandDeployRelay(sim, x, y) {
   const tool = TOOLS.find((t) => t.id === 'relay');
   if (sim.toolCooldowns.relay > 0 || sim.req < tool.cost) {
-    sim.audio?.playDenied();
+    emit(sim, 'denied');
     return false;
   }
   if (dist(x, y, sim.hub.x, sim.hub.y) < 95) {
-    triggerAlert(sim, 'TOO CLOSE', 'DEPLOY SENTRY RELAY OUTSIDE INNER HUB PERIMETER', 'warn', 2.4);
-    sim.audio?.playDenied();
+    emit(sim, 'denied', { reason: 'too-close' });
     return false;
   }
   if (sim.relays.some((r) => dist(x, y, r.x, r.y) < 105)) {
-    triggerAlert(sim, 'OVERLAP', 'MAINTAIN SPACING BETWEEN SENTRY RELAY NODES', 'warn', 2.4);
-    sim.audio?.playDenied();
+    emit(sim, 'denied', { reason: 'overlap' });
     return false;
   }
   if (sim.relays.length >= WORLD.maxRelays) {
-    triggerAlert(sim, 'MESH CAP', `MAXIMUM ${WORLD.maxRelays} SENTRY RELAY NODES ACTIVE IN SECTOR`, 'warn', 2.4);
-    sim.audio?.playDenied();
+    emit(sim, 'denied', { reason: 'mesh-cap', max: WORLD.maxRelays });
     return false;
   }
   sim.req -= tool.cost;
@@ -262,7 +238,7 @@ export function commandDeployRelay(sim, x, y) {
 export function commandAegisDEW(sim, x, y) {
   const tool = TOOLS.find((t) => t.id === 'dew');
   if (sim.toolCooldowns.dew > 0 || sim.bw < tool.cost) {
-    sim.audio?.playDenied();
+    emit(sim, 'denied');
     return false;
   }
   const sweep = dewSweepStats(sim.upgrades.dew);
@@ -283,8 +259,7 @@ export function commandAegisDEW(sim, x, y) {
   candidates.sort((a, b) => a.prio - b.prio);
 
   if (candidates.length === 0) {
-    triggerAlert(sim, 'OUT OF ARC', 'NO TRACKS IN HUB OR OPTICAL-MIRROR RELAY RANGE', 'warn', 2.6);
-    sim.audio?.playDenied();
+    emit(sim, 'denied', { reason: 'out-of-arc' });
     return false;
   }
 
@@ -297,34 +272,18 @@ export function commandAegisDEW(sim, x, y) {
   let kills = 0;
   let bounced = 0;
   for (const { enemy, path } of picked) {
-    fireLaserBeam(sim, path.points, true);
-    if (path.viaRelay) {
-      bounced++;
-      sim.impulses.push({
-        x: path.viaRelay.x,
-        y: path.viaRelay.y,
-        r: 6,
-        maxR: 32,
-        life: 0.35,
-        maxLife: 0.35,
-        kind: 'mirror',
-      });
-    }
+    if (path.viaRelay) bounced++;
+    emit(sim, 'dew-beam', { points: path.points, heavy: true, viaRelay: path.viaRelay, lethal: enemy.hp - beamDmg <= 0 });
     enemy.hp -= beamDmg;
     if (enemy.hp <= 0) {
       kills++;
       killEnemy(sim, enemy, 'dew');
     } else {
-      addFloater(sim, enemy.x, enemy.y - 12, `-${beamDmg} DEW`, 'friendly');
+      emit(sim, 'dew-damage', { enemy, damage: beamDmg });
     }
   }
 
-  sim.impulses.push({ x: sim.hub.x, y: sim.hub.y, r: 22, maxR: maxHubRange, life: 0.42, maxLife: 0.42, kind: 'dew' });
-  log(sim, 
-    'OPS',
-    `AEGIS DEW SWEEP — ${picked.length} LOCKS${bounced ? ` (${bounced} MIRROR-BOUNCED)` : ''}${kills ? `, ${kills} SPLASHED` : ''}`
-  );
-  sim.audio?.playLaser();
+  emit(sim, 'dew-sweep', { hubRange: maxHubRange, locks: picked.length, bounced, kills });
   return true;
 }
 
@@ -334,7 +293,7 @@ export function purchaseUpgrade(sim, id) {
   if (id === 'repair') {
     const needsRepair = sim.hub.hp < sim.hub.maxHp || sim.relays.some((r) => r.hp < r.maxHp);
     if (!needsRepair || sim.req < REPAIR.cost) {
-      sim.audio?.playDenied();
+      emit(sim, 'denied');
       return false;
     }
     sim.req -= REPAIR.cost;
@@ -342,9 +301,7 @@ export function purchaseUpgrade(sim, id) {
     for (const r of sim.relays) {
       r.hp = Math.min(r.maxHp, r.hp + REPAIR.relayHp);
     }
-    addFloater(sim, sim.hub.x, sim.hub.y - 26, `+${REPAIR.hubHp}% INTEGRITY`, 'friendly');
-    log(sim, 'SYS', 'PERIMETER STRUCTURAL REPAIR COMPLETE — HUB & RELAYS REINFORCED');
-    sim.audio?.playUpgrade();
+    emit(sim, 'repair', { hubHp: REPAIR.hubHp });
     return true;
   }
 
@@ -352,7 +309,7 @@ export function purchaseUpgrade(sim, id) {
   const level = sim.upgrades[id];
   const cost = upgradeCost(id, level);
   if (level >= MAX_UPGRADE_LEVEL || sim.req < cost) {
-    sim.audio?.playDenied();
+    emit(sim, 'denied');
     return false;
   }
   sim.req -= cost;
@@ -362,22 +319,13 @@ export function purchaseUpgrade(sim, id) {
     for (const d of sim.drones) {
       if (AIRFRAME_CLASSES[d.airframe].ammo > 0) d.maxAmmo = droneMaxAmmo(AIRFRAME_CLASSES[d.airframe], lvl);
     }
-    log(sim, 'SYS', `SWARM AUTONOMY → LV.${lvl} (PN KINEMATICS & MAGAZINES ENHANCED)`);
   } else if (id === 'cyber') {
     sim.maxBw = cyberStats(lvl).maxBw;
     sim.bw = Math.min(sim.maxBw, sim.bw + 24);
-    const note =
-      lvl === 2
-        ? 'DECOY-EW CIPHER BREAK ENABLED'
-        : lvl === 3
-          ? 'CARRIER-H BAY DISRUPTION ENABLED'
-          : `+${cyberStats(lvl).hops} WORM HOPS`;
-    log(sim, 'CYB', `ZERO-DAY SUITE → LV.${lvl} (${note})`);
   } else if (id === 'dew') {
     sim.hub.dewRange = ciwsStats(lvl).hubRange;
-    log(sim, 'SYS', `AEGIS DEW ARRAY → LV.${lvl} (CIWS & OPTICAL MIRROR OUTPUT BOOSTED)`);
   }
-  sim.audio?.playUpgrade();
+  emit(sim, 'upgrade', { id, level: lvl });
   return true;
 }
 
@@ -386,8 +334,6 @@ export function scrambleNextWaveEarly(sim) {
   const bonus = Math.max(10, Math.round(sim.waveCountdown * 4));
   sim.req += bonus;
   sim.waveCountdown = 0.05;
-  addFloater(sim, sim.hub.x, sim.hub.y - 30, `+${bonus} REQ EARLY`, 'friendly');
-  log(sim, 'OPS', `EARLY SCRAMBLE AUTHORIZED (+${bonus} REQ BONUS)`);
-  sim.audio?.playClick();
+  emit(sim, 'early-scramble', { bonus });
   return true;
 }
