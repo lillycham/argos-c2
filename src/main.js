@@ -2,7 +2,7 @@
 
 import { SCENARIOS, TOOLS, WORLD } from './config.js';
 import { TacticalAudio } from './audio.js';
-import { Simulation } from './sim.js';
+import { Simulation } from './sim/index.js';
 import { TacticalRenderer } from './renderer.js';
 import { HudController } from './hud.js';
 import { PerfMeter } from './perf.js';

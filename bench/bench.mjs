@@ -37,7 +37,7 @@ globalThis.window = { devicePixelRatio: 2 };
 globalThis.document = { createElement: stubCanvas };
 
 const src = (f) => new URL(`../src/${f}`, import.meta.url).href;
-const { Simulation } = await import(src('sim.js'));
+const { Simulation, PHASES } = await import(src('sim/index.js'));
 const { TacticalRenderer } = await import(src('renderer.js'));
 const { SCENARIOS } = await import(src('config.js'));
 
@@ -119,19 +119,16 @@ const stepMs = time(tick);
 console.log(`entities: ${sim.enemies.length} enemies, ${sim.drones.length} drones, ${sim.relays.length} relays`);
 console.log(`\nsim.step: ${stepMs.toFixed(4)} ms/frame (incl. top-up)`);
 
-const proto = Object.getPrototypeOf(sim);
-for (const name of Object.getOwnPropertyNames(proto)) {
-  if (!name.startsWith('update')) continue;
-  const orig = sim[name];
+for (const phase of PHASES) {
+  const [name, orig] = phase;
   let total = 0;
-  sim[name] = function (...args) {
+  phase[1] = (...args) => {
     const t = performance.now();
-    const out = orig.apply(this, args);
+    orig(...args);
     total += performance.now() - t;
-    return out;
   };
   time(tick);
-  delete sim[name];
+  phase[1] = orig;
   console.log(`  ${name.padEnd(20)} ${(total / FRAMES).toFixed(4)}`);
 }
 
