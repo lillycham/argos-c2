@@ -20,6 +20,19 @@ Or enter the development shell and serve the directory directly:
 nix develop -c python3 -m http.server 4173 --bind 127.0.0.1
 ```
 
+## Tests
+
+```sh
+nix run .#test
+```
+
+`nix flake check` runs the same tests. They cover:
+
+- A golden replay (`tests/golden/operation.json`) must reach its recorded state hash. If you change the game on purpose, regenerate it with `nix develop -c node tests/make-golden.mjs`.
+- Recorded operations replay to the same state, and presentation listeners do not change the game.
+- A seeded scripted player fuzzes every scenario and checks world invariants on every step.
+- Unit tests for `rules.js` and the effects layer.
+
 ## Replays
 
 The simulation advances in fixed steps of 1/120 s of game time, and all game randomness comes from one seeded generator. A scenario, a seed and the timed player inputs fix a whole operation. In the browser console, `__ARGOS__.replay()` returns the current operation as JSON. `runReplay` in `src/sim/recording.js` plays it back.

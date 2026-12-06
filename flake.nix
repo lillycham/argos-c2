@@ -39,11 +39,32 @@
             exec node "${./.}/bench/bench.mjs" "$@"
           '';
         };
+
+      # node --test finds tests/*.test.mjs. The tests read only files under ./.
+      test =
+        pkgs:
+        pkgs.writeShellApplication {
+          name = "argos-test";
+          runtimeInputs = [ pkgs.nodejs ];
+          text = ''
+            cd "${./.}"
+            exec node --test "$@"
+          '';
+        };
     in
     {
+      checks = forAllSystems (pkgs: {
+        default = pkgs.runCommand "argos-tests" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
+          cd ${./.}
+          node --test
+          touch $out
+        '';
+      });
+
       packages = forAllSystems (pkgs: {
         default = serve pkgs;
         bench = bench pkgs;
+        test = test pkgs;
       });
 
       apps = forAllSystems (pkgs: {
@@ -54,6 +75,10 @@
         bench = {
           type = "app";
           program = "${bench pkgs}/bin/argos-bench";
+        };
+        test = {
+          type = "app";
+          program = "${test pkgs}/bin/argos-test";
         };
       });
 
