@@ -13,10 +13,10 @@ export function startNextWave(sim) {
   const scale = sc.waveScale * (w > 10 ? 1 + (w - 10) * 0.16 : 1);
 
   const axisCount = Math.min(4, 1 + Math.ceil(w / 2));
-  const baseAngle = Math.random() * Math.PI * 2;
+  const baseAngle = sim.rng.next() * Math.PI * 2;
   const axes = [];
   for (let i = 0; i < axisCount; i++) {
-    axes.push(baseAngle + (i * Math.PI * 2) / axisCount + (Math.random() - 0.5) * 0.45);
+    axes.push(baseAngle + (i * Math.PI * 2) / axisCount + (sim.rng.next() - 0.5) * 0.45);
   }
 
   const pushGroup = (delay, type, count, axisIdx, spread = 48) => {
@@ -25,7 +25,7 @@ export function startNextWave(sim) {
       sim.spawnQueue.push({
         delay: delay + i * (type === 'swarm' ? 0.12 : 0.42),
         type,
-        angle: ang + (Math.random() - 0.5) * (spread / 340),
+        angle: ang + (sim.rng.next() - 0.5) * (spread / 340),
       });
     }
   };

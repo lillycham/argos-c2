@@ -76,7 +76,7 @@ export function updateDrones(sim, dt) {
         d.fuel = d.maxFuel;
         d.state = 'CAP';
         d.rtbNodeId = null;
-        const launchAng = Math.atan2(flight.y - pad.y, flight.x - pad.x) + (Math.random() - 0.5) * 0.4;
+        const launchAng = Math.atan2(flight.y - pad.y, flight.x - pad.x) + (sim.rng.next() - 0.5) * 0.4;
         d.heading = launchAng;
         d.vx = Math.cos(launchAng) * maxSpeed * 0.85;
         d.vy = Math.sin(launchAng) * maxSpeed * 0.85;

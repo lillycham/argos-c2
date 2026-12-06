@@ -26,7 +26,7 @@ nix develop -c python3 -m http.server 4173 --bind 127.0.0.1
 nix run .#bench
 ```
 
-Runs the simulation headless under a fixed seed with a full fleet and about 45 hostiles. It prints the time per `Simulation.step`, the time per update pass, the canvas calls for one render, and a state fingerprint. A refactor that does not change game behaviour keeps the fingerprint the same. Set `FRAMES` to change the number of timed frames.
+Runs the simulation headless with a full fleet and about 45 hostiles. It prints the time per step and per phase, the canvas calls for one render, and a state hash. Set `FRAMES` to change the number of timed steps.
 
 ## Controls
 

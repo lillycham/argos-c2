@@ -1,6 +1,7 @@
 // ARGOS // OS — Presentation layer: turns simulation events into logs, alerts, floaters,
 // impulses, beams, debris, screen shake and the RF spectrum trace. Reads the simulation,
-// never changes it. The renderer and HUD draw from this object.
+// never changes it. The renderer and HUD draw from this object. Its randomness is cosmetic
+// (Math.random), separate from the simulation's seeded stream.
 
 import { RELAY_RETROFITS } from './config.js';
 import { cyberStats } from './rules.js';
@@ -69,7 +70,20 @@ export class EffectsLayer {
     this.screenShake = Math.max(this.screenShake, amount);
   }
 
-  // ---- Per-frame update (driven by step events) ----
+  // ---- Per-frame update ----
+
+  // Called once per rendered frame with real elapsed seconds. Effects age in game time, so
+  // they freeze while paused and slow down under tactical dilation.
+  update(sim, frameDt) {
+    if (sim.paused) return;
+    this.ageEffects(frameDt * sim.timeScale());
+    if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - frameDt * 22);
+    if (this.alert) {
+      this.alert.timer -= frameDt;
+      if (this.alert.timer <= 0) this.alert = null;
+    }
+    if (sim.mode !== 'victory' && sim.mode !== 'defeat') this.sampleSpectrum(sim, frameDt);
+  }
 
   ageEffects(dt) {
     const age = (list) => {
@@ -122,17 +136,6 @@ export class EffectsLayer {
 
 const HANDLERS = {
   // Lifecycle
-  'step-begin': (fx, ev) => {
-    if (fx.screenShake > 0) fx.screenShake = Math.max(0, fx.screenShake - ev.rawDt * 22);
-    if (fx.alert) {
-      fx.alert.timer -= ev.rawDt;
-      if (fx.alert.timer <= 0) fx.alert = null;
-    }
-  },
-  'step-end': (fx, ev, sim) => {
-    fx.ageEffects(ev.dt);
-    if (!ev.frozen) fx.sampleSpectrum(sim, ev.rawDt);
-  },
   reset: (fx, ev, sim) => {
     fx.clear();
     fx.log('SYS', `ARGOS // OS INITIALIZED — ${sim.scenario.sector}`, ev.t);

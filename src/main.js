@@ -2,7 +2,7 @@
 
 import { SCENARIOS, TOOLS, WORLD } from './config.js';
 import { TacticalAudio } from './audio.js';
-import { Simulation } from './sim/index.js';
+import { FIXED_DT, Simulation } from './sim/index.js';
 import { EffectsLayer } from './fx.js';
 import { TacticalRenderer } from './renderer.js';
 import { HudController } from './hud.js';
@@ -10,7 +10,7 @@ import { PerfMeter } from './perf.js';
 
 const audio = new TacticalAudio();
 const fx = new EffectsLayer();
-const sim = new Simulation([fx.handle, (ev) => audio.onSimEvent(ev)]);
+const sim = new Simulation({ listeners: [fx.handle, (ev) => audio.onSimEvent(ev)] });
 const canvas = document.getElementById('tactical-canvas');
 const viewport = document.getElementById('viewport');
 const renderer = new TacticalRenderer(canvas, document.getElementById('static-canvas'));
@@ -147,9 +147,7 @@ canvas.addEventListener('pointermove', (ev) => {
 
   if (uiState.dragFlightId && sim.mode === 'playing') {
     uiState.dragMoved = true;
-    const fl = sim.getFlight(uiState.dragFlightId);
-    fl.x = Math.max(65, Math.min(WORLD.width - 65, x));
-    fl.y = Math.max(65, Math.min(WORLD.height - 65, y));
+    sim.dragFlightAnchor(uiState.dragFlightId, x, y);
     return;
   }
 
@@ -296,19 +294,27 @@ window.addEventListener('pointerdown', unlockAudioOnce);
 window.addEventListener('keydown', unlockAudioOnce);
 
 // ---- MAIN RAF LOOP ----
+// The simulation runs in fixed FIXED_DT steps of game time. Each frame adds real time,
+// scaled by sim.timeScale() (pause, tactical dilation), and runs the steps that fit.
 let lastTs = performance.now();
+let simAccum = 0;
 let hudSyncAccum = 0;
 
 function frame(now) {
   requestAnimationFrame(frame);
 
-  const rawDt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
   const frameMs = now - lastTs;
+  const rawDt = Math.min(0.05, Math.max(0, frameMs / 1000));
   lastTs = now;
 
   try {
     const t0 = performance.now();
-    sim.step(rawDt);
+    simAccum += rawDt * sim.timeScale();
+    while (simAccum >= FIXED_DT) {
+      sim.step(FIXED_DT);
+      simAccum -= FIXED_DT;
+    }
+    fx.update(sim, rawDt);
     const t1 = performance.now();
     audio.updateAmbient(sim, rawDt);
     const t2 = performance.now();

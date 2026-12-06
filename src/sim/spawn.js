@@ -17,7 +17,7 @@ export function spawnRelay(sim, x, y, initial = false) {
     hp: 65,
     maxHp: 65,
     sensorRadius: WORLD.baseRelayRadius,
-    radarAngle: Math.random() * Math.PI * 2,
+    radarAngle: sim.rng.next() * Math.PI * 2,
     deployAnim: initial ? 1 : 0,
     retrofits: { mirror: false, farp: false, eccm: false },
   };
@@ -100,7 +100,7 @@ export function spawnEnemy(sim, type, angle, overrideX = null, overrideY = null,
 
   let objectiveKind = 'hub';
   let objectiveId = sim.hub.id;
-  if (sim.relays.length > 0 && Math.random() < def.prefersRelay) {
+  if (sim.relays.length > 0 && sim.rng.next() < def.prefersRelay) {
     const nearestRelay = [...sim.relays].sort((a, b) => dist(x, y, a.x, a.y) - dist(x, y, b.x, b.y))[0];
     if (nearestRelay) {
       objectiveKind = 'relay';
@@ -143,12 +143,12 @@ export function spawnEnemy(sim, type, angle, overrideX = null, overrideY = null,
     staleTimer: 0,
     objectiveKind,
     objectiveId,
-    orbitDir: Math.random() < 0.5 ? 1 : -1,
+    orbitDir: sim.rng.next() < 0.5 ? 1 : -1,
     spawnPodTimer: 5.5,
     podDisabledTimer: 0,
     trail: [],
     trailAccum: 0,
-    wobblePhase: Math.random() * Math.PI * 2,
+    wobblePhase: sim.rng.next() * Math.PI * 2,
   };
 
   sim.enemies.push(enemy);

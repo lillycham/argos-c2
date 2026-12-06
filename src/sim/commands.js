@@ -147,7 +147,7 @@ export function commandDeployEW(sim, x, y) {
         if (e.hp <= 0) killEnemy(sim, e, 'ew');
       } else if (e.type === 'missile') {
         // Deflect terminal guidance off-axis slightly to buy interceptors critical seconds
-        e.heading += (Math.random() < 0.5 ? 1 : -1) * 0.62;
+        e.heading += (sim.rng.next() < 0.5 ? 1 : -1) * 0.62;
         e.hp -= 8;
         emit(sim, 'ew-hit', { enemy: e, effect: 'deflected' });
         if (e.hp <= 0) killEnemy(sim, e, 'ew');
@@ -192,7 +192,7 @@ export function commandCyberHijack(sim, x, y) {
 
   sim.bw -= tool.cost;
   sim.toolCooldowns.cyber = tool.cooldown;
-  const exploitLabel = EXPLOIT_CODES[Math.floor(Math.random() * EXPLOIT_CODES.length)];
+  const exploitLabel = EXPLOIT_CODES[Math.floor(sim.rng.next() * EXPLOIT_CODES.length)];
 
   const op = {
     id: `CYB-${sim.nextId++}`,

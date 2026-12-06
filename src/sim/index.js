@@ -6,7 +6,8 @@ import { FLIGHT_DEFS, SCENARIOS, WORLD } from '../config.js';
 import { ciwsStats, cyberStats } from '../rules.js';
 import { commandAegisDEW, commandCyberHijack, commandDeployEW, commandDeployRelay, commandTaskTarget, commissionAirframe, purchaseUpgrade, retrofitRelay, scrambleNextWaveEarly } from './commands.js';
 import { emit } from './events.js';
-import { assignDroneFlight, cycleFlightRoe, moveFlightAnchor, rebalanceFlights, setActiveFlight } from './flights.js';
+import { Rng, randomSeed } from './rng.js';
+import { assignDroneFlight, cycleFlightRoe, dragFlightAnchor, moveFlightAnchor, rebalanceFlights, setActiveFlight } from './flights.js';
 import { getEntityById, getFlight, getThreatcon, isInCyberRange, pickEntityAt, pickFlightAnchorAt } from './queries.js';
 import { spawnDrone, spawnEnemy, spawnRelay } from './spawn.js';
 import { updateWaves } from './waves.js';
@@ -16,7 +17,7 @@ import { updateEWFields, updateCyberOps, updateProjectiles, updateHubDEW } from 
 import { updateMeshGraph } from './mesh.js';
 
 // Clocks, regeneration and cooldowns that run before the world systems.
-function tickClocks(sim, dt, rawDt) {
+function tickClocks(sim, dt) {
   sim.simTime += dt;
 
   sim.hub.radarAngle = (sim.hub.radarAngle + dt * 0.85) % (Math.PI * 2);
@@ -36,9 +37,12 @@ const whilePlaying = (fn) => (sim, dt) => {
   if (sim.mode === 'playing') fn(sim, dt);
 };
 
-// One simulation step, in order. Each phase is (sim, dt, rawDt) => void, where dt includes
-// time dilation and rawDt does not. Exported so tools (the bench) can wrap phases.
-// Listeners get 'step-begin' before the first phase and 'step-end' after the last.
+// The simulation always advances in steps of FIXED_DT seconds of game time, whatever the
+// display rate. The caller (main.js) accumulates real time scaled by sim.timeScale().
+export const FIXED_DT = 1 / 120;
+
+// One simulation step, in order. Each phase is (sim, dt) => void. Exported so tools (the
+// bench) can wrap phases.
 export const PHASES = [
   ['clocks', tickClocks],
   ['waves', whilePlaying(updateWaves)],
@@ -53,13 +57,18 @@ export const PHASES = [
 
 export class Simulation {
   // listeners: functions (event, sim) => void, called synchronously for every event.
-  constructor(listeners = []) {
+  // seed: seed for the first reset; later resets take their own.
+  constructor({ listeners = [], seed = randomSeed() } = {}) {
     this.listeners = [...listeners];
     this.scenario = SCENARIOS[0];
-    this.reset(this.scenario, 'menu');
+    this.reset(this.scenario, 'menu', seed);
   }
 
-  reset(scenario = this.scenario, mode = 'playing') {
+  // All game randomness comes from this.rng, so (scenario, seed, inputs) fixes the game.
+  reset(scenario = this.scenario, mode = 'playing', seed = randomSeed()) {
+    this.seed = seed >>> 0;
+    this.rng = new Rng(this.seed);
+    this.stepCount = 0;
     this.scenario = scenario;
     this.mode = mode; // 'menu' | 'playing' | 'victory' | 'defeat'
     this.endless = false;
@@ -156,8 +165,8 @@ export class Simulation {
     this.listeners.push(listener);
   }
 
-  startOperation(scenario) {
-    this.reset(scenario, 'playing');
+  startOperation(scenario, seed = randomSeed()) {
+    this.reset(scenario, 'playing', seed);
     emit(this, 'boot');
   }
 
@@ -169,22 +178,24 @@ export class Simulation {
     emit(this, 'endless');
   }
 
-  step(rawDt) {
-    if (this.paused) return;
-    const dt = rawDt * (this.slowMo && this.mode === 'playing' ? 0.22 : 1.0);
+  // How fast game time runs relative to real time: 0 when paused, 0.22 in tactical dilation.
+  timeScale() {
+    if (this.paused) return 0;
+    return this.slowMo && this.mode === 'playing' ? 0.22 : 1;
+  }
 
+  // Advance game time by dt seconds (normally FIXED_DT).
+  step(dt = FIXED_DT) {
+    this.stepCount++;
     if (this.mode === 'victory' || this.mode === 'defeat') {
-      this.hub.radarAngle = (this.hub.radarAngle + rawDt * 0.55) % (Math.PI * 2);
+      // The world is frozen; only the radar heads keep turning.
+      this.hub.radarAngle = (this.hub.radarAngle + dt * 0.55) % (Math.PI * 2);
       for (const r of this.relays) {
-        r.radarAngle = (r.radarAngle + rawDt * 0.75) % (Math.PI * 2);
+        r.radarAngle = (r.radarAngle + dt * 0.75) % (Math.PI * 2);
       }
-      emit(this, 'step-end', { dt: rawDt, rawDt, frozen: true });
       return;
     }
-
-    emit(this, 'step-begin', { dt, rawDt });
-    for (let i = 0; i < PHASES.length; i++) PHASES[i][1](this, dt, rawDt);
-    emit(this, 'step-end', { dt, rawDt, frozen: false });
+    for (let i = 0; i < PHASES.length; i++) PHASES[i][1](this, dt);
   }
 
   // ---- Public surface used by the UI (thin wrappers over the system modules) ----
@@ -199,6 +210,10 @@ export class Simulation {
 
   cycleFlightRoe(...args) {
     return cycleFlightRoe(this, ...args);
+  }
+
+  dragFlightAnchor(...args) {
+    return dragFlightAnchor(this, ...args);
   }
 
   moveFlightAnchor(...args) {

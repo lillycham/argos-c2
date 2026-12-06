@@ -87,7 +87,7 @@ export function updateCyberOps(sim, dt) {
           other.spoofTimer = 4.6;
           // Veer away from hub along tangential/outward vector
           const away = Math.atan2(other.y - sim.hub.y, other.x - sim.hub.x);
-          other.spoofAngle = away + (Math.random() < 0.5 ? 0.55 : -0.55);
+          other.spoofAngle = away + (sim.rng.next() < 0.5 ? 0.55 : -0.55);
           spoofedCount++;
         }
       }
@@ -104,7 +104,7 @@ export function updateCyberOps(sim, dt) {
         emit(sim, 'carrier-rooted', { carrier: c });
         // Force carrier to eject 2 compromised friendly drones!
         for (let k = 0; k < 2; k++) {
-          const ang = Math.random() * Math.PI * 2;
+          const ang = sim.rng.next() * Math.PI * 2;
           spawnEnemy(sim, 'swarm', ang, c.x + Math.cos(ang) * 30, c.y + Math.sin(ang) * 30, true);
         }
         if (c.hp <= 0) killEnemy(sim, c, 'cyber');

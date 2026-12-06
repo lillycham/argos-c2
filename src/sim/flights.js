@@ -21,11 +21,18 @@ export function cycleFlightRoe(sim, flightId) {
   emit(sim, 'roe-changed', { flight: fl, roe: next });
 }
 
-export function moveFlightAnchor(sim, flightId, x, y, radius = null) {
+// Moves the pin while the player drags it. No effect; moveFlightAnchor posts it.
+export function dragFlightAnchor(sim, flightId, x, y) {
   const fl = getFlight(sim, flightId);
-  if (!fl) return;
+  if (!fl) return null;
   fl.x = clamp(x, 65, WORLD.width - 65);
   fl.y = clamp(y, 65, WORLD.height - 65);
+  return fl;
+}
+
+export function moveFlightAnchor(sim, flightId, x, y, radius = null) {
+  const fl = dragFlightAnchor(sim, flightId, x, y);
+  if (!fl) return;
   if (radius !== null) {
     fl.radius = clamp(radius, 145, 290);
   }

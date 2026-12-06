@@ -4,7 +4,8 @@
 
 const FRAMES = Number(process.env.FRAMES || 2000);
 
-// Seeded Math.random so runs are comparable.
+// Seeded Math.random for the bench's own choices (spawn mix, tool targets). The simulation
+// has its own seeded generator.
 let seed = 0x9e3779b9;
 Math.random = () => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -37,17 +38,16 @@ globalThis.window = { devicePixelRatio: 2 };
 globalThis.document = { createElement: stubCanvas };
 
 const src = (f) => new URL(`../src/${f}`, import.meta.url).href;
-const { Simulation, PHASES } = await import(src('sim/index.js'));
+const { Simulation, PHASES, FIXED_DT } = await import(src('sim/index.js'));
+const { stateHash } = await import(src('sim/state-hash.js'));
 const { TacticalRenderer } = await import(src('renderer.js'));
 const { SCENARIOS } = await import(src('config.js'));
 const { EffectsLayer } = await import(src('fx.js'));
 
 // ---- Stress scenario: full fleet, 4 relays, ~45 live hostiles ----
-// fx listens as in the game: it draws Math.random for debris and the spectrum trace, so
-// leaving it out would shift the seeded sequence and the fingerprint.
 const fx = new EffectsLayer();
-const sim = new Simulation([fx.handle]);
-sim.startOperation(SCENARIOS[0]);
+const sim = new Simulation({ listeners: [fx.handle], seed: 1 });
+sim.startOperation(SCENARIOS[0], 1);
 sim.req = 1e6;
 const kinds = ['anvil', 'hornet', 'vanguard', 'spectre'];
 while (sim.drones.length < 20) sim.commissionAirframe(kinds[sim.drones.length % 4]);
@@ -76,27 +76,14 @@ const topUp = () => {
   sim.mode = 'playing';
 };
 const tick = () => {
-  sim.step(1 / 60);
+  sim.step(FIXED_DT);
+  fx.update(sim, FIXED_DT);
   topUp();
 };
 
 topUp();
 for (let i = 0; i < 300; i++) tick();
 
-// Deterministic state fingerprint: equal before and after a pure refactor.
-const fingerprint = () => {
-  let h = 2166136261;
-  const mix = (v) => {
-    const str = typeof v === 'number' ? v.toFixed(6) : String(v);
-    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
-  };
-  mix(sim.req.toFixed(3));
-  mix(sim.bw.toFixed(3));
-  mix(sim.stats.kills);
-  for (const e of sim.enemies) [e.id, e.x, e.y, e.hp, e.confidence, e.hijacked].forEach(mix);
-  for (const d of sim.drones) [d.id, d.x, d.y, d.state, d.ammo, d.fuel, d.targetId].forEach(mix);
-  return (h >>> 0).toString(16).padStart(8, '0');
-};
 // Exercise the player tools too, so their formulas are covered.
 for (let i = 0; i < 600; i++) {
   tick();
@@ -111,7 +98,7 @@ for (let i = 0; i < 600; i++) {
   }
   if (i === 300) ['ai', 'cyber', 'dew', 'repair'].forEach((u) => sim.purchaseUpgrade(u));
 }
-console.log(`state fingerprint: ${fingerprint()}`);
+console.log(`state hash: ${stateHash(sim)}`);
 
 // ---- Simulation timing ----
 const time = (fn) => {
@@ -121,7 +108,7 @@ const time = (fn) => {
 };
 const stepMs = time(tick);
 console.log(`entities: ${sim.enemies.length} enemies, ${sim.drones.length} drones, ${sim.relays.length} relays`);
-console.log(`\nsim.step: ${stepMs.toFixed(4)} ms/frame (incl. top-up)`);
+console.log(`\nsim.step: ${stepMs.toFixed(4)} ms/step of ${(FIXED_DT * 1000).toFixed(2)} ms (incl. top-up)`);
 
 for (const phase of PHASES) {
   const [name, orig] = phase;

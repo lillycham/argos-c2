@@ -174,8 +174,8 @@ export function updateEnemies(sim, dt) {
       if (e.staleTimer >= 0.95) {
         e.staleTimer = 0;
         const jitter = inHostileJam ? 28 : 16;
-        e.lastKnownX = e.x + (Math.random() - 0.5) * jitter;
-        e.lastKnownY = e.y + (Math.random() - 0.5) * jitter;
+        e.lastKnownX = e.x + (sim.rng.next() - 0.5) * jitter;
+        e.lastKnownY = e.y + (sim.rng.next() - 0.5) * jitter;
         e.lastKnownVx = e.vx;
         e.lastKnownVy = e.vy;
       }
