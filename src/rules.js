@@ -1,4 +1,4 @@
-// ARGOS // OS — Derived Rules: every number that depends on upgrade level or fleet size.
+// ARGOS // OS — Derived Rules: every number that depends on upgrade level, doctrines or fleet size.
 // Sim, renderer and HUD read these instead of repeating the formulas.
 
 import { AIRFRAME_CLASSES, ENEMY_CLASSES, RELAY_RETROFITS, TOOLS, WORLD } from './config.js';
@@ -7,6 +7,30 @@ const tool = (id) => TOOLS.find((t) => t.id === id);
 const TOOL_EW = tool('ew');
 const TOOL_CYBER = tool('cyber');
 const TOOL_DEW = tool('dew');
+const TOOL_SALVO = tool('salvo');
+
+export function hasDoctrine(doctrines, id) {
+  if (!doctrines) return false;
+  return Array.isArray(doctrines) ? doctrines.includes(id) : doctrines.has(id);
+}
+
+export function isDoctrineMilestone(wave) {
+  return wave > 0 && wave % 3 === 0;
+}
+
+export function maxRelaysFor(scenario) {
+  return scenario?.maxRelays ?? WORLD.maxRelays;
+}
+
+export function relayMaxHp(retrofits, doctrines) {
+  const base = retrofits?.eccm ? 130 : 65;
+  return base + (hasDoctrine(doctrines, 'hardened-mesh') ? 40 : 0);
+}
+
+export function counterBatteryMult(enemyType, doctrines) {
+  if (!hasDoctrine(doctrines, 'counter-battery')) return 1;
+  return enemyType === 'jammer' || enemyType === 'carrier' || enemyType === 'sead' ? 1.4 : 1;
+}
 
 // ---- Doctrine upgrades ----
 
@@ -38,17 +62,22 @@ export function droneMaxAmmo(def, aiLvl) {
   return def.ammo + bonus;
 }
 
-export function swarmStats(aiLvl) {
+export function swarmStats(aiLvl, doctrines) {
   const l = aiLvl - 1;
+  const farpFast = hasDoctrine(doctrines, 'farp-overclock');
+  const anvilFlak = hasDoctrine(doctrines, 'airburst-retrofit');
   return {
     speedScale: 1 + l * 0.14,
     turnGain: 5.4 + l * 1.05,
-    rearmDuration: Math.max(0.95, 2.2 - l * 0.3),
+    rearmDuration: Math.max(0.55, (2.2 - l * 0.3) * (farpFast ? 0.6 : 1)),
+    padFuelRegen: farpFast ? 10.0 : 5.0,
     leadFactor: 0.68 + l * 0.09,
     navN: 3.2 + l * 0.42,
     vanguardFireInterval: Math.max(0.55, AIRFRAME_CLASSES.vanguard.fireInterval - l * 0.08),
     vanguardDamage: AIRFRAME_CLASSES.vanguard.damage + l * 6,
     anvilDamage: AIRFRAME_CLASSES.anvil.damage + l * 7,
+    anvilSplashRadius: anvilFlak ? 38 : 0,
+    anvilSplashDamage: anvilFlak ? 16 : 0,
     hornetBlastRadius: AIRFRAME_CLASSES.hornet.blastRadius + l * 6,
     hornetDamage: AIRFRAME_CLASSES.hornet.damage + l * 5,
   };
@@ -64,8 +93,10 @@ export function ewStats(cyberLvl) {
   };
 }
 
-export function cyberStats(cyberLvl) {
+export function cyberStats(cyberLvl, doctrines) {
   const l = cyberLvl - 1;
+  const cascade = hasDoctrine(doctrines, 'cascading-worm');
+  const deepSpoof = hasDoctrine(doctrines, 'deep-spoof');
   return {
     radius: TOOL_CYBER.radius + l * 20,
     exploitTime: Math.max(0.6, 1.05 - l * 0.11),
@@ -73,8 +104,10 @@ export function cyberStats(cyberLvl) {
     rootsCarriers: cyberLvl >= 3,
     maxTargets: 3 + cyberLvl,
     hijackDuration: 12.5 + l * 1.8,
-    hopRange: 128 + l * 20,
-    hops: 2 + cyberLvl,
+    hopRange: 128 + l * 20 + (cascade ? 40 : 0),
+    hops: 2 + cyberLvl + (cascade ? 2 : 0),
+    spoofDuration: deepSpoof ? 8.0 : 4.6,
+    spoofsMissiles: deepSpoof,
     exfilDuration: 9.5 + l * 1.5,
     maxBw: 100 + l * 18,
     bwRegen: 6.4 + l * 2.1,
@@ -99,24 +132,38 @@ export function mirrorBounceRange(dewLvl) {
 }
 
 // Player-fired sweep (tool 5).
-export function dewSweepStats(dewLvl) {
+export function dewSweepStats(dewLvl, doctrines) {
   const l = dewLvl - 1;
   return {
     hubRange: TOOL_DEW.radius + l * 32,
     mirrorRange: mirrorBounceRange(dewLvl),
     maxShots: 3 + dewLvl,
     damage: 36 + l * 14,
+    splitOptics: hasDoctrine(doctrines, 'split-optics'),
+    splitRange: 130,
   };
 }
 
 // Passive hub CIWS.
-export function ciwsStats(dewLvl) {
+export function ciwsStats(dewLvl, doctrines) {
   const l = dewLvl - 1;
   return {
     hubRange: 185 + l * 26,
     mirrorRange: mirrorBounceRange(dewLvl),
     damage: 20 + l * 9,
     cooldown: Math.max(0.58, 1.9 - l * 0.34),
+    splitOptics: hasDoctrine(doctrines, 'split-optics'),
+    splitRange: 130,
+  };
+}
+
+// Orbital Kinetic Salvo (tool 6, unlocked via doctrine).
+export function salvoStats() {
+  return {
+    cost: TOOL_SALVO.cost,
+    radius: TOOL_SALVO.radius,
+    damage: 78,
+    cooldown: TOOL_SALVO.cooldown,
   };
 }
 

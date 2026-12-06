@@ -15,6 +15,7 @@ const DENIAL_ALERTS = {
   'too-close': ['TOO CLOSE', 'DEPLOY SENTRY RELAY OUTSIDE INNER HUB PERIMETER', 2.4],
   overlap: ['OVERLAP', 'MAINTAIN SPACING BETWEEN SENTRY RELAY NODES', 2.4],
   'out-of-arc': ['OUT OF ARC', 'NO TRACKS IN HUB OR OPTICAL-MIRROR RELAY RANGE', 2.6],
+  'salvo-locked': ['LOCKED', 'AUTHORIZE ORBITAL SALVO DOCTRINE AT PHASE MILESTONE', 2.6],
 };
 
 export class EffectsLayer {
@@ -285,6 +286,9 @@ const HANDLERS = {
       fx.log('WARN', `HEAVY CONTACT ${enemy.id} [CARRIER-H] DEPLOYING SWARM PODS`, ev.t);
     } else if (enemy.type === 'jammer') {
       fx.log('EW', `RF DENIAL EMITTER ${enemy.id} [DECOY-EW] DETECTED IN SECTOR`, ev.t);
+    } else if (enemy.type === 'sead') {
+      fx.triggerAlert('SEAD HUNTER', `${enemy.id} [SEAD-R] LOCKING ONTO FORWARD RELAY NODES`, 'danger', 3.6);
+      fx.log('WARN', `ANTI-RADIATION TRACK ${enemy.id} [SEAD-R] HUNTING RELAY MESH`, ev.t);
     }
   },
   'pod-launch': (fx, ev) => fx.addFloater(ev.carrier.x, ev.carrier.y - 18, 'SWARM POD LAUNCHED', 'hostile'),
@@ -348,6 +352,20 @@ const HANDLERS = {
   'phase-clear': (fx, ev, sim) => {
     fx.log('OPS', `PHASE ${pad2(ev.wave)} CLEARED — +${ev.bonus} REQ ALLOCATED`, ev.t);
     fx.addFloater(sim.hub.x, sim.hub.y - 34, `PHASE CLEARED +${ev.bonus} REQ`, 'friendly');
+  },
+  'doctrine-offer': (fx, ev) => {
+    fx.log('SYS', `MILESTONE PHASE ${pad2(ev.wave)} — DOCTRINE AUTHORIZATION AVAILABLE`, ev.t);
+  },
+  'doctrine-chosen': (fx, ev) => {
+    fx.log('SYS', `DOCTRINE AUTHORIZED: ${ev.doctrine.name} (${ev.doctrine.tag})`, ev.t);
+    fx.triggerAlert('DOCTRINE ACTIVE', `${ev.doctrine.name} — ${ev.doctrine.desc}`, 'info', 3.8);
+  },
+  'orbital-salvo': (fx, ev) => {
+    fx.shake(7.5);
+    fx.impulse(ev.x, ev.y, 14, ev.radius, 0.58, 'flak');
+    fx.impulse(ev.x, ev.y, 6, ev.radius * 0.65, 0.42, 'dew');
+    fx.addFloater(ev.x, ev.y - 18, `ORBITAL SALVO (${ev.kills} SPLASH)`, 'friendly');
+    fx.log('OPS', `ORBITAL KINETIC SALVO IMPACT — ${ev.hits} HITS, ${ev.kills} SPLASHED`, ev.t);
   },
   victory: (fx, ev, sim) => fx.log('SYS', `OPERATION ${sim.scenario.name} COMPLETE — AIRSPACE SECURED`, ev.t),
 };

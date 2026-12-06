@@ -2,6 +2,7 @@
 
 import {
   TOOLS,
+  DOCTRINES,
   SCENARIOS,
   ENEMY_CLASSES,
   AIRFRAME_CLASSES,
@@ -10,7 +11,7 @@ import {
   RELAY_RETROFITS,
   WORLD,
 } from './config.js';
-import { canHijack as canWormTarget, getAirframeDefs, getUpgradeDefs } from './rules.js';
+import { canHijack as canWormTarget, getAirframeDefs, getUpgradeDefs, hasDoctrine } from './rules.js';
 
 const AIRFRAME_ROLES_SHORT = {
   anvil: 'KINETIC',
@@ -28,6 +29,7 @@ export class HudController {
     this.selectedScenarioId = SCENARIOS[0].id;
     this.lastLogHeadId = -1;
     this.lastEndMode = null;
+    this.lastDoctrineKey = null;
     this.lastInspectorKey = null;
     this.airframeEls = new Map();
     this.upgradeEls = new Map();
@@ -97,6 +99,9 @@ export class HudController {
       btnRestart: document.getElementById('btn-restart-mission'),
       overlayHelp: document.getElementById('overlay-help'),
       btnCloseHelp: document.getElementById('btn-close-help'),
+      overlayDoctrine: document.getElementById('overlay-doctrine'),
+      docEyebrow: document.getElementById('doc-eyebrow'),
+      doctrineGrid: document.getElementById('doctrine-grid'),
     };
 
     this.buildStaticControls();
@@ -283,6 +288,10 @@ export class HudController {
     this.els.btnTheme.addEventListener('click', () => this.actions.toggleTheme());
     this.els.btnHelp.addEventListener('click', () => this.toggleHelp(true));
     this.els.btnCloseHelp.addEventListener('click', () => this.toggleHelp(false));
+    this.els.doctrineGrid.addEventListener('click', (e) => {
+      const card = e.target.closest('.doctrine-card');
+      if (card) this.actions.chooseDoctrine(card.dataset.doctrine);
+    });
     this.els.btnNextWave.addEventListener('click', () => this.actions.scrambleEarly());
     this.els.btnRebalance.addEventListener('click', () => this.actions.rebalanceFlights());
     this.els.btnEndless.addEventListener('click', () => {
@@ -373,6 +382,10 @@ export class HudController {
     for (const btn of this.els.toolList.querySelectorAll('.tool-btn')) {
       const tid = btn.dataset.tool;
       const tdef = TOOLS.find((t) => t.id === tid);
+      const locked = Boolean(tdef.requiresDoctrine && !hasDoctrine(sim.doctrines, tdef.requiresDoctrine));
+      btn.classList.toggle('hidden', locked);
+      if (locked) continue;
+
       const cd = sim.toolCooldowns[tid] || 0;
       const canAfford =
         tdef.costType === 'free' ||
@@ -465,6 +478,31 @@ export class HudController {
     if ((sim.mode === 'victory' || sim.mode === 'defeat') && this.lastEndMode !== sim.mode) {
       this.lastEndMode = sim.mode;
       this.showEndModal(sim.mode);
+    }
+
+    // Milestone Doctrine modal (rebuild cards only when pendingDoctrine changes)
+    const pd = sim.pendingDoctrine;
+    const docKey = pd ? `${pd.wave}:${pd.choices.join(',')}` : 'none';
+    if (this.lastDoctrineKey !== docKey) {
+      this.lastDoctrineKey = docKey;
+      if (pd) {
+        this.els.docEyebrow.textContent = `MILESTONE PHASE ${String(pd.wave).padStart(2, '0')} // DOCTRINE AUTHORIZATION`;
+        this.els.doctrineGrid.innerHTML = pd.choices
+          .map((id) => {
+            const d = DOCTRINES.find((x) => x.id === id);
+            if (!d) return '';
+            return `
+              <button class="doctrine-card" data-doctrine="${d.id}">
+                <div class="doc-head"><span>${d.code}</span><span class="doc-tag">${d.tag}</span></div>
+                <div class="doc-name">${d.name}</div>
+                <div class="doc-desc">${d.desc}</div>
+              </button>`;
+          })
+          .join('');
+        this.els.overlayDoctrine.classList.remove('hidden');
+      } else {
+        this.els.overlayDoctrine.classList.add('hidden');
+      }
     }
   }
 

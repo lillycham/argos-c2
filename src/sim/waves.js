@@ -1,7 +1,25 @@
-// ARGOS // OS — Wave design and spawn scheduling
+// ARGOS // OS — Wave design, canyon approach alignment, SEAD-R spawns & Doctrine milestones
 
+import { DOCTRINES } from '../config.js';
+import { hasDoctrine, isDoctrineMilestone } from '../rules.js';
 import { emit } from './events.js';
 import { spawnEnemy } from './spawn.js';
+
+function offerDoctrine(sim) {
+  const available = DOCTRINES.filter((d) => !sim.doctrines.includes(d.id));
+  if (available.length === 0) return;
+
+  // Deterministic Fisher-Yates partial shuffle via sim.rng
+  const pool = [...available];
+  const count = Math.min(3, pool.length);
+  const choices = [];
+  for (let i = 0; i < count; i++) {
+    const pickIdx = Math.floor(sim.rng.next() * pool.length);
+    choices.push(pool.splice(pickIdx, 1)[0].id);
+  }
+  sim.pendingDoctrine = { wave: sim.wave, choices };
+  emit(sim, 'doctrine-offer', { wave: sim.wave, choices });
+}
 
 export function startNextWave(sim) {
   sim.wave++;
@@ -12,20 +30,33 @@ export function startNextWave(sim) {
   const w = sim.wave;
   const scale = sc.waveScale * (w > 10 ? 1 + (w - 10) * 0.16 : 1);
 
-  const axisCount = Math.min(4, 1 + Math.ceil(w / 2));
-  const baseAngle = sim.rng.next() * Math.PI * 2;
-  const axes = [];
-  for (let i = 0; i < axisCount; i++) {
-    axes.push(baseAngle + (i * Math.PI * 2) / axisCount + (sim.rng.next() - 0.5) * 0.45);
+  let axes;
+  if (sim.terrain.isCanyon && sim.terrain.gorges.length > 0) {
+    // Align approach vectors with the carved canyon gorges so low-altitude threats funnel in cleanly
+    const gorges = [...sim.terrain.gorges];
+    const startIdx = Math.floor(sim.rng.next() * gorges.length);
+    const axisCount = Math.min(gorges.length, 1 + Math.ceil(w / 2));
+    axes = [];
+    for (let i = 0; i < axisCount; i++) {
+      axes.push(gorges[(startIdx + i) % gorges.length].angle);
+    }
+  } else {
+    const axisCount = Math.min(4, 1 + Math.ceil(w / 2));
+    const baseAngle = sim.rng.next() * Math.PI * 2;
+    axes = [];
+    for (let i = 0; i < axisCount; i++) {
+      axes.push(baseAngle + (i * Math.PI * 2) / axisCount + (sim.rng.next() - 0.5) * 0.45);
+    }
   }
 
   const pushGroup = (delay, type, count, axisIdx, spread = 48) => {
     const ang = axes[axisIdx % axes.length];
+    const effSpread = sim.terrain.isCanyon && type !== 'jammer' && type !== 'carrier' ? Math.min(spread, 22) : spread;
     for (let i = 0; i < count; i++) {
       sim.spawnQueue.push({
         delay: delay + i * (type === 'swarm' ? 0.12 : 0.42),
         type,
-        angle: ang + (sim.rng.next() - 0.5) * (spread / 340),
+        angle: ang + (sim.rng.next() - 0.5) * (effSpread / 340),
       });
     }
   };
@@ -55,6 +86,16 @@ export function startNextWave(sim) {
     const missiles = Math.max(1, Math.round((1 + Math.floor((w - 3) / 2)) * scale));
     for (let m = 0; m < missiles; m++) {
       pushGroup(5.5 + m * 3.6, 'missile', 1, m, 15);
+    }
+  }
+
+  // Late-game SEAD-R anti-radiation relay hunters (Phase 6+, or Phase 4+ in EW/Canyon ops)
+  const seadStart = sc.id === 'blackout-corridor' || sc.id === 'iron-gorge' ? 4 : 6;
+  if (w >= seadStart) {
+    const seadBias = sc.seadBias || 1.0;
+    const seadCount = Math.max(1, Math.round((1 + Math.floor((w - seadStart) / 2)) * seadBias));
+    for (let s = 0; s < seadCount; s++) {
+      pushGroup(4.0 + s * 3.2, 'sead', 1, s + 1, 18);
     }
   }
 
@@ -94,6 +135,14 @@ export function updateWaves(sim, dt) {
     sim.waveActive = false;
     const waveBonus = 50 + sim.wave * 12;
     sim.req += waveBonus;
+
+    // Hardened Mesh doctrine repairs living relays between phases
+    if (hasDoctrine(sim.doctrines, 'hardened-mesh')) {
+      for (const r of sim.relays) {
+        r.hp = Math.min(r.maxHp, r.hp + 25);
+      }
+    }
+
     emit(sim, 'phase-clear', { wave: sim.wave, bonus: waveBonus });
 
     if (!sim.endless && sim.wave >= sim.totalWaves) {
@@ -101,6 +150,9 @@ export function updateWaves(sim, dt) {
       emit(sim, 'victory');
     } else {
       sim.waveCountdown = 7.5;
+      if (isDoctrineMilestone(sim.wave)) {
+        offerDoctrine(sim);
+      }
     }
   }
 }

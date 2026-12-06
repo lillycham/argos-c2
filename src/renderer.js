@@ -1,7 +1,7 @@
 // ARGOS // OS — HiDPI Tactical Vector, Airframe, Optical Relay & Cyber Worm Renderer
 
 import { WORLD, THEMES, RELAY_RETROFITS, FLIGHT_ROES } from './config.js';
-import { cyberStats, dewSweepStats, ewStats } from './rules.js';
+import { cyberStats, dewSweepStats, ewStats, salvoStats } from './rules.js';
 import { TerrainLayer } from './terrain.js';
 
 export class TacticalRenderer {
@@ -84,7 +84,8 @@ export class TacticalRenderer {
 
   renderStatic(sim, sources) {
     const ctx = this.staticCtx;
-    let key = `${this.theme}|${sim.scenario.seed}|${this.canvas.width}x${this.canvas.height}`;
+    const topo = sim.scenario.topology || 'open';
+    let key = `${this.theme}|${sim.scenario.seed}|${topo}|${this.canvas.width}x${this.canvas.height}`;
     for (const s of sources) key += `|${s.x},${s.y},${s.r.toFixed(1)},${s.eccm ? 1 : 0}`;
     if (key === this.staticKey) return;
     this.staticKey = key;
@@ -96,7 +97,7 @@ export class TacticalRenderer {
     ctx.translate(this.offsetX, this.offsetY);
     ctx.scale(this.scale, this.scale);
 
-    const mapCanvas = this.terrain.getCanvas(sim.scenario.seed, this.theme, this.scale * this.dpr);
+    const mapCanvas = this.terrain.getCanvas(sim.scenario.seed, this.theme, this.scale * this.dpr, topo);
     ctx.drawImage(mapCanvas, 0, 0, mapCanvas.width / (this.scale * this.dpr), mapCanvas.height / (this.scale * this.dpr));
 
     ctx.save();
@@ -108,12 +109,54 @@ export class TacticalRenderer {
     ctx.lineWidth = 1;
     ctx.strokeRect(0.5, 0.5, WORLD.width - 1, WORLD.height - 1);
 
-    ctx.fillStyle = P.sensorFill;
-    for (const s of sources) {
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-      ctx.fill();
+    if (sim.terrain.isCanyon) {
+      // Trace LOS-clipped visibility polygons so players see exact mesa radar shadows at 0ms/frame!
+      for (const s of sources) {
+        const rays = 72;
+        const pts = [];
+        for (let i = 0; i < rays; i++) {
+          const ang = (i / rays) * Math.PI * 2;
+          let visR = s.r;
+          for (let step = 1; step <= 14; step++) {
+            const tr = (step / 14) * s.r;
+            const px = s.x + Math.cos(ang) * tr;
+            const py = s.y + Math.sin(ang) * tr;
+            if (!sim.terrain.hasLineOfSight(s.x, s.y, 0.14, px, py, 0.08)) {
+              visR = ((step - 1) / 14) * s.r;
+              break;
+            }
+          }
+          pts.push([s.x + Math.cos(ang) * visR, s.y + Math.sin(ang) * visR]);
+        }
+
+        // Subtle radar shadow fill inside sensor circle outside visible polygon
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i][0], pts[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = P.shadowFill;
+        ctx.fill('evenodd');
+
+        // Active LOS-visible sensor fill
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = P.sensorFill;
+        ctx.fill();
+        ctx.restore();
+      }
+    } else {
+      ctx.fillStyle = P.sensorFill;
+      for (const s of sources) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
+
     for (const s of sources) {
       ctx.beginPath();
       ctx.setLineDash(s.eccm ? [6, 3] : [4, 5]);
@@ -778,6 +821,7 @@ export class TacticalRenderer {
       ctx.fillText(r.id, 0, 24);
 
       const tags = [];
+      if (r.onRidge) tags.push('RIDGE');
       if (r.retrofits.mirror) tags.push('OPT');
       if (r.retrofits.farp) tags.push('FARP');
       if (r.retrofits.eccm) tags.push('ECCM');
@@ -893,6 +937,22 @@ export class TacticalRenderer {
         ctx.closePath();
         ctx.fillStyle = mainColor;
         ctx.fill();
+      } else if (e.type === 'sead') {
+        // SEAD-R — Angular twin-fin anti-radiation hunter dart
+        ctx.beginPath();
+        ctx.moveTo(11, 0);
+        ctx.lineTo(1, -5.5);
+        ctx.lineTo(-7, -8);
+        ctx.lineTo(-4, -2);
+        ctx.lineTo(-8, 0);
+        ctx.lineTo(-4, 2);
+        ctx.lineTo(-7, 8);
+        ctx.lineTo(1, 5.5);
+        ctx.closePath();
+        ctx.fillStyle = e.hijacked ? fillColor : P.ewFill;
+        ctx.fill();
+        ctx.strokeStyle = e.hijacked ? mainColor : P.ew;
+        ctx.stroke();
       } else if (e.type === 'carrier') {
         ctx.beginPath();
         ctx.moveTo(13, 0);
@@ -954,6 +1014,9 @@ export class TacticalRenderer {
       } else if (e.type === 'jammer') {
         ctx.fillStyle = e.jamDisabled > 0 ? P.ew : P.hostile;
         ctx.fillText(e.jamDisabled > 0 ? 'EW SUPP' : 'EW JAM', e.radius + 5, -5);
+      } else if (e.type === 'sead') {
+        ctx.fillStyle = P.ew;
+        ctx.fillText('SEAD-R', e.radius + 5, -5);
       }
 
       ctx.restore();
@@ -1413,6 +1476,29 @@ export class TacticalRenderer {
       ctx.strokeStyle = P.friendlyLink;
       ctx.lineWidth = 1.2;
       ctx.stroke();
+
+      if (sim.terrain.isCanyon) {
+        const ridge = sim.terrain.isRidge(wx, wy);
+        ctx.font = '700 8.5px "SF Mono", Menlo, monospace';
+        ctx.fillStyle = ridge ? P.mirrorStroke : P.inkMuted;
+        ctx.textAlign = 'center';
+        ctx.fillText(ridge ? 'RIDGE CREST // CLEAR LOS' : 'CANYON FLOOR // GORGE WATCH', wx, wy - r - 8);
+      }
+    } else if (activeTool === 'salvo') {
+      const r = salvoStats().radius;
+      ctx.beginPath();
+      ctx.arc(wx, wy, r, 0, Math.PI * 2);
+      ctx.fillStyle = P.hostileFill;
+      ctx.fill();
+      ctx.setLineDash([5, 3]);
+      ctx.strokeStyle = P.hostile;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = '700 9px "SF Mono", Menlo, monospace';
+      ctx.fillStyle = P.hostile;
+      ctx.textAlign = 'center';
+      ctx.fillText('ORBITAL KINETIC SALVO // 140 REQ', wx, wy - r - 8);
     } else if (activeTool === 'dew') {
       const { hubRange: maxHubRange, mirrorRange: maxMirrorRange } = dewSweepStats(sim.upgrades.dew);
 

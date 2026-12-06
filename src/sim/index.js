@@ -4,7 +4,8 @@
 
 import { FLIGHT_DEFS, SCENARIOS, WORLD } from '../config.js';
 import { ciwsStats, cyberStats } from '../rules.js';
-import { commandAegisDEW, commandCyberHijack, commandDeployEW, commandDeployRelay, commandTaskTarget, commissionAirframe, purchaseUpgrade, retrofitRelay, scrambleNextWaveEarly } from './commands.js';
+import { getTerrainField } from '../terrain-field.js';
+import { chooseDoctrine, commandAegisDEW, commandCyberHijack, commandDeployEW, commandDeployRelay, commandOrbitalSalvo, commandTaskTarget, commissionAirframe, purchaseUpgrade, retrofitRelay, scrambleNextWaveEarly } from './commands.js';
 import { emit } from './events.js';
 import { Rng, randomSeed } from './rng.js';
 import { assignDroneFlight, cycleFlightRoe, dragFlightAnchor, moveFlightAnchor, rebalanceFlights, setActiveFlight } from './flights.js';
@@ -26,7 +27,7 @@ function tickClocks(sim, dt) {
     if (r.deployAnim < 1) r.deployAnim = Math.min(1, r.deployAnim + dt * 2.5);
   }
 
-  sim.bw = Math.min(sim.maxBw, sim.bw + cyberStats(sim.upgrades.cyber).bwRegen * dt);
+  sim.bw = Math.min(sim.maxBw, sim.bw + cyberStats(sim.upgrades.cyber, sim.doctrines).bwRegen * dt);
   for (const k of Object.keys(sim.toolCooldowns)) {
     if (sim.toolCooldowns[k] > 0) sim.toolCooldowns[k] = Math.max(0, sim.toolCooldowns[k] - dt);
   }
@@ -70,6 +71,7 @@ export class Simulation {
     this.rng = new Rng(this.seed);
     this.stepCount = 0;
     this.scenario = scenario;
+    this.terrain = getTerrainField(scenario.seed, scenario.topology || 'open');
     this.mode = mode; // 'menu' | 'playing' | 'victory' | 'defeat'
     this.endless = false;
     this.paused = false;
@@ -84,6 +86,8 @@ export class Simulation {
     this.bw = 100;
     this.maxBw = 100;
     this.upgrades = { ai: 1, cyber: 1, dew: 1 };
+    this.doctrines = [];
+    this.pendingDoctrine = null;
 
     this.hub = {
       id: 'HUB-01',
@@ -129,7 +133,7 @@ export class Simulation {
     this.cyberOps = [];
     this.meshEdges = [];
 
-    this.toolCooldowns = { task: 0, ew: 0, cyber: 0, relay: 0, dew: 0 };
+    this.toolCooldowns = { task: 0, ew: 0, cyber: 0, relay: 0, dew: 0, salvo: 0 };
     this.exfilTimer = 0;
 
     // Wave / operational phase state
@@ -178,15 +182,16 @@ export class Simulation {
     emit(this, 'endless');
   }
 
-  // How fast game time runs relative to real time: 0 when paused, 0.22 in tactical dilation.
+  // How fast game time runs relative to real time: 0 when paused or picking a Doctrine, 0.22 in tactical dilation.
   timeScale() {
-    if (this.paused) return 0;
+    if (this.paused || this.pendingDoctrine) return 0;
     return this.slowMo && this.mode === 'playing' ? 0.22 : 1;
   }
 
   // Advance game time by dt seconds (normally FIXED_DT).
   step(dt = FIXED_DT) {
     this.stepCount++;
+    if (this.pendingDoctrine) return;
     if (this.mode === 'victory' || this.mode === 'defeat') {
       // The world is frozen; only the radar heads keep turning.
       this.hub.radarAngle = (this.hub.radarAngle + dt * 0.55) % (Math.PI * 2);
@@ -258,6 +263,14 @@ export class Simulation {
 
   commandAegisDEW(...args) {
     return commandAegisDEW(this, ...args);
+  }
+
+  commandOrbitalSalvo(...args) {
+    return commandOrbitalSalvo(this, ...args);
+  }
+
+  chooseDoctrine(...args) {
+    return chooseDoctrine(this, ...args);
   }
 
   purchaseUpgrade(...args) {

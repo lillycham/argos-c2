@@ -16,6 +16,10 @@ const RELAY_SPOTS = [
 const pick = (rng, arr) => arr[Math.floor(rng.next() * arr.length)];
 
 export function botAct(sim, rng) {
+  if (sim.pendingDoctrine) {
+    sim.chooseDoctrine(pick(rng, sim.pendingDoctrine.choices));
+    return;
+  }
   if (sim.mode === 'victory') {
     sim.continueEndless();
     return;
@@ -32,6 +36,8 @@ export function botAct(sim, rng) {
     sim.commandDeployRelay(x, y);
   } else if (roll < 0.38 && sim.relays.length > 0) {
     sim.retrofitRelay(pick(rng, sim.relays).id, pick(rng, RETROFITS));
+  } else if (roll < 0.42 && target && sim.doctrines.includes('orbital-salvo')) {
+    sim.commandOrbitalSalvo(target.x, target.y);
   } else if (roll < 0.5 && target) sim.commandDeployEW(target.x, target.y);
   else if (roll < 0.6 && target) sim.commandCyberHijack(target.x, target.y);
   else if (roll < 0.7 && target) sim.commandAegisDEW(target.x, target.y);

@@ -1,25 +1,30 @@
 // ARGOS // OS — Spawning and removing entities
 
 import { WORLD, ENEMY_CLASSES, AIRFRAME_CLASSES } from '../config.js';
-import { droneMaxAmmo } from '../rules.js';
+import { droneMaxAmmo, relayMaxHp } from '../rules.js';
 import { clamp, dist } from './util.js';
 import { getFlight } from './queries.js';
 import { emit } from './events.js';
 
 export function spawnRelay(sim, x, y, initial = false) {
   const num = String(sim.nextRelayNum++).padStart(2, '0');
+  const rx = clamp(x, 70, WORLD.width - 70);
+  const ry = clamp(y, 70, WORLD.height - 70);
+  const retrofits = { mirror: false, farp: false, eccm: false };
+  const maxHp = relayMaxHp(retrofits, sim.doctrines);
   const relay = {
     id: `RLY-${num}`,
     kind: 'relay',
     name: `SENTRY-NODE ${num}`,
-    x: clamp(x, 70, WORLD.width - 70),
-    y: clamp(y, 70, WORLD.height - 70),
-    hp: 65,
-    maxHp: 65,
+    x: rx,
+    y: ry,
+    hp: maxHp,
+    maxHp,
     sensorRadius: WORLD.baseRelayRadius,
     radarAngle: sim.rng.next() * Math.PI * 2,
     deployAnim: initial ? 1 : 0,
-    retrofits: { mirror: false, farp: false, eccm: false },
+    onRidge: sim.terrain.isRidge(rx, ry),
+    retrofits,
   };
   sim.relays.push(relay);
   if (!initial) {
@@ -100,7 +105,18 @@ export function spawnEnemy(sim, type, angle, overrideX = null, overrideY = null,
 
   let objectiveKind = 'hub';
   let objectiveId = sim.hub.id;
-  if (sim.relays.length > 0 && sim.rng.next() < def.prefersRelay) {
+  if (sim.relays.length > 0 && type === 'sead') {
+    // SEAD-R hunters lock onto the highest-value upgraded relay (Optical Mirror / FARP / ECCM first)
+    const relayValue = (r) =>
+      (r.retrofits.mirror ? 3 : 0) + (r.retrofits.farp ? 2.5 : 0) + (r.retrofits.eccm ? 1 : 0);
+    const prized = [...sim.relays].sort(
+      (a, b) => relayValue(b) - relayValue(a) || dist(x, y, a.x, a.y) - dist(x, y, b.x, b.y)
+    )[0];
+    if (prized) {
+      objectiveKind = 'relay';
+      objectiveId = prized.id;
+    }
+  } else if (sim.relays.length > 0 && sim.rng.next() < def.prefersRelay) {
     const nearestRelay = [...sim.relays].sort((a, b) => dist(x, y, a.x, a.y) - dist(x, y, b.x, b.y))[0];
     if (nearestRelay) {
       objectiveKind = 'relay';

@@ -23,6 +23,8 @@ export const INPUT_COMMANDS = [
   'commandCyberHijack',
   'commandDeployRelay',
   'commandAegisDEW',
+  'commandOrbitalSalvo',
+  'chooseDoctrine',
   'purchaseUpgrade',
   'scrambleNextWaveEarly',
   'continueEndless',

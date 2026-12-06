@@ -1,5 +1,6 @@
 // ARGOS // OS — Hostile and hijacked track behaviour
 
+import { ENEMY_CLASSES } from '../config.js';
 import { clamp, dist, angleDiff, recordTrail } from './util.js';
 import { emit } from './events.js';
 import { spawnEnemy, killEnemy } from './spawn.js';
@@ -66,7 +67,16 @@ export function updateEnemies(sim, dt) {
     if (e.objectiveKind === 'relay') {
       const found = sim.relays.find((r) => r.id === e.objectiveId);
       if (found) targetObj = found;
-      else {
+      else if (e.type === 'sead' && sim.relays.length > 0) {
+        // SEAD-R dynamically re-locks onto the next highest-value relay
+        const relayValue = (r) =>
+          (r.retrofits.mirror ? 3 : 0) + (r.retrofits.farp ? 2.5 : 0) + (r.retrofits.eccm ? 1 : 0);
+        const nextRelay = [...sim.relays].sort(
+          (a, b) => relayValue(b) - relayValue(a) || dist(e.x, e.y, a.x, a.y) - dist(e.x, e.y, b.x, b.y)
+        )[0];
+        targetObj = nextRelay;
+        e.objectiveId = nextRelay.id;
+      } else {
         e.objectiveKind = 'hub';
         e.objectiveId = sim.hub.id;
       }
@@ -130,23 +140,39 @@ export function updateEnemies(sim, dt) {
       desiredAngle += Math.sin(sim.simTime * 15 + e.wobblePhase) * 0.72;
     }
 
-    const turnRate = e.type === 'missile' ? 2.4 : e.type === 'swarm' ? 5.6 : 3.2;
+    // Canyon funnel steering: low-altitude aircraft follow carved gorges around mesa walls
+    const isLowAlt = ENEMY_CLASSES[e.type]?.altitude === 'low';
+    if (isLowAlt && sim.terrain.isCanyon && e.spoofTimer <= 0) {
+      const avoid = sim.terrain.wallAvoidance(e.x, e.y);
+      if (avoid) {
+        desiredAngle = Math.atan2(Math.sin(desiredAngle) + avoid.y, Math.cos(desiredAngle) + avoid.x);
+      }
+    }
+
+    const turnRate = e.type === 'missile' ? 2.8 : e.type === 'swarm' ? 5.6 : e.type === 'sead' ? 4.4 : 3.2;
     e.heading += angleDiff(e.heading, desiredAngle) * Math.min(1, dt * turnRate);
     e.vx = Math.cos(e.heading) * curSpeed;
     e.vy = Math.sin(e.heading) * curSpeed;
     e.x += e.vx * dt;
     e.y += e.vy * dt;
 
-    // Sensor Fusion: ECCM relays & Spectre ISR drones resist hostile jamming!
+    // Sensor Fusion + Terrain Radar LOS: mesas shadow low-altitude tracks from valley sensors;
+    // ridge-top relays & high-flying V-03 SPECTRE drones see straight over the mesas.
+    const tgtElevBonus = isLowAlt ? 0.08 : 0.72;
+    const canSeeFrom = (sx, sy, sElevBonus) =>
+      sim.terrain.hasLineOfSight(sx, sy, sElevBonus, e.x, e.y, tgtElevBonus);
+
     const inEccmSensor =
-      sim.relays.some((r) => r.retrofits.eccm && dist(e.x, e.y, r.x, r.y) <= r.sensorRadius) ||
+      sim.relays.some(
+        (r) => r.retrofits.eccm && dist(e.x, e.y, r.x, r.y) <= r.sensorRadius && canSeeFrom(r.x, r.y, 0.14)
+      ) ||
       activeSpectres.some((sp) => dist(e.x, e.y, sp.x, sp.y) <= sp.sensorRadius);
 
     const inFriendlySensor =
       sim.exfilTimer > 0 ||
       inEccmSensor ||
-      dist(e.x, e.y, sim.hub.x, sim.hub.y) <= sim.hub.sensorRadius ||
-      sim.relays.some((r) => dist(e.x, e.y, r.x, r.y) <= r.sensorRadius) ||
+      (dist(e.x, e.y, sim.hub.x, sim.hub.y) <= sim.hub.sensorRadius && canSeeFrom(sim.hub.x, sim.hub.y, 0.14)) ||
+      sim.relays.some((r) => dist(e.x, e.y, r.x, r.y) <= r.sensorRadius && canSeeFrom(r.x, r.y, 0.14)) ||
       sim.drones.some((d) => d.state !== 'REARM' && dist(e.x, e.y, d.x, d.y) <= d.sensorRadius);
 
     const inHostileJam =

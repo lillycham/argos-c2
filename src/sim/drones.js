@@ -1,15 +1,15 @@
 // ARGOS // OS — Friendly airframe autonomy
 
 import { WORLD, AIRFRAME_CLASSES } from '../config.js';
-import { swarmStats } from '../rules.js';
+import { counterBatteryMult, swarmStats } from '../rules.js';
 import { clamp, dist, angleDiff, recordTrail } from './util.js';
 import { getFlight, getEntityById, getNearestRearmNode } from './queries.js';
 import { emit } from './events.js';
 import { killEnemy } from './spawn.js';
 
 export function updateDrones(sim, dt) {
-  const swarm = swarmStats(sim.upgrades.ai);
-  const { speedScale, turnGain, rearmDuration } = swarm;
+  const swarm = swarmStats(sim.upgrades.ai, sim.doctrines);
+  const { speedScale, turnGain, rearmDuration, padFuelRegen } = swarm;
 
   const assignmentLoad = new Map();
   for (const d of sim.drones) {
@@ -165,7 +165,7 @@ export function updateDrones(sim, dt) {
         let roeBonus = 0;
         if (flight.roe === 'MISSILE') {
           if (e.type === 'missile') roeBonus = 340;
-          else if (e.type === 'carrier' || e.type === 'jammer') roeBonus = 180;
+          else if (e.type === 'carrier' || e.type === 'jammer' || e.type === 'sead') roeBonus = 190;
           else if (dAnchor > flight.radius + 40 && dHub > 220) roeBonus = -180;
         } else if (flight.roe === 'ROAM') {
           roeBonus = dAnchor <= flight.radius ? 110 : 0;
@@ -175,7 +175,7 @@ export function updateDrones(sim, dt) {
         }
 
         const typeUrgency =
-          e.type === 'missile' ? 250 : e.type === 'jammer' ? 125 : e.type === 'carrier' ? 115 : 65;
+          e.type === 'missile' ? 250 : e.type === 'sead' ? 165 : e.type === 'jammer' ? 125 : e.type === 'carrier' ? 115 : 65;
         const overStackPenalty = load >= maxDesiredLoad ? (load - maxDesiredLoad + 1) * 185 : 0;
 
         const score =
@@ -279,7 +279,7 @@ export function updateDrones(sim, dt) {
               if (!sim.enemies.includes(en) || en.hijacked) continue;
               if (dist(en.x, en.y, target.x, target.y) <= blastR) {
                 hitCount++;
-                en.hp -= blastDmg;
+                en.hp -= Math.round(blastDmg * counterBatteryMult(en.type, sim.doctrines));
                 if (en.hp <= 0) {
                   killEnemy(sim, en, 'flak');
                 }
@@ -293,13 +293,28 @@ export function updateDrones(sim, dt) {
               d.pipY = null;
             }
           } else {
-            // V-01 Anvil Kinetic Strike (+35% bonus vs STRIKE-M supersonic cruise)
+            // V-01 Anvil Kinetic Strike (+35% vs STRIKE-M, +40% Counter-Battery, optional Airburst Retrofit)
             const rawDmg = swarm.anvilDamage;
-            const strikeDmg = target.type === 'missile' ? Math.round(rawDmg * af.missileMult) : rawDmg;
+            const baseStrike = target.type === 'missile' ? rawDmg * af.missileMult : rawDmg;
+            const strikeDmg = Math.round(baseStrike * counterBatteryMult(target.type, sim.doctrines));
             target.hp -= strikeDmg;
             emit(sim, 'strike', { target, damage: strikeDmg, weapon: 'kinetic', lethal: target.hp <= 0 });
             if (target.hp <= 0) {
+              const kx = target.x;
+              const ky = target.y;
               killEnemy(sim, target, 'intercept');
+              if (swarm.anvilSplashRadius > 0) {
+                let sHits = 0;
+                for (const en of [...sim.enemies]) {
+                  if (!sim.enemies.includes(en) || en.hijacked) continue;
+                  if (dist(en.x, en.y, kx, ky) <= swarm.anvilSplashRadius) {
+                    sHits++;
+                    en.hp -= Math.round(swarm.anvilSplashDamage * counterBatteryMult(en.type, sim.doctrines));
+                    if (en.hp <= 0) killEnemy(sim, en, 'flak');
+                  }
+                }
+                emit(sim, 'flak-burst', { x: kx, y: ky, radius: swarm.anvilSplashRadius, hits: sHits });
+              }
               d.targetId = null;
               d.priorityTargetId = null;
               d.pipX = null;
@@ -343,7 +358,7 @@ export function updateDrones(sim, dt) {
         dist(d.x, d.y, sim.hub.x, sim.hub.y) < 155 ||
         sim.relays.some((r) => r.retrofits.farp && dist(d.x, d.y, r.x, r.y) < 135);
       if (nearPad) {
-        d.fuel = Math.min(d.maxFuel, d.fuel + dt * 5.0);
+        d.fuel = Math.min(d.maxFuel, d.fuel + dt * padFuelRegen);
       }
     }
 

@@ -77,10 +77,13 @@ const SIM_SOUNDS = {
   },
   impact: (a) => a.playBreach(),
   contact: (a, ev) => {
-    if (ev.enemy.type === 'missile' || ev.enemy.type === 'carrier') a.playAlert();
+    if (ev.enemy.type === 'missile' || ev.enemy.type === 'carrier' || ev.enemy.type === 'sead') a.playAlert();
   },
   'phase-start': (a) => a.playWaveStart(),
   'phase-clear': (a) => a.playPhaseClear(),
+  'doctrine-offer': (a) => a.playBoot(),
+  'doctrine-chosen': (a) => a.playUpgrade(),
+  'orbital-salvo': (a) => a.playHeavySplash(),
 };
 
 export class TacticalAudio {

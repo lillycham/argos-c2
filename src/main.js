@@ -67,6 +67,9 @@ const hud = new HudController(sim, fx, audio, {
   retrofitRelay: (relayId, retrofitId) => {
     if (sim.retrofitRelay(relayId, retrofitId)) hud.sync(uiState);
   },
+  chooseDoctrine: (doctrineId) => {
+    if (sim.chooseDoctrine(doctrineId)) hud.sync(uiState);
+  },
   selectEntity: (id) => {
     sim.selectedId = id;
     audio.playClick();
@@ -220,6 +223,8 @@ canvas.addEventListener('pointerdown', (ev) => {
     if (sim.commandDeployRelay(x, y)) uiState.activeTool = 'task';
   } else if (uiState.activeTool === 'dew') {
     if (sim.commandAegisDEW(x, y)) uiState.activeTool = 'task';
+  } else if (uiState.activeTool === 'salvo') {
+    if (sim.commandOrbitalSalvo(x, y)) uiState.activeTool = 'task';
   }
   hud.sync(uiState);
 });
@@ -249,6 +254,7 @@ window.addEventListener('keydown', (ev) => {
   else if (ev.key === '3') selectTool('cyber');
   else if (ev.key === '4') selectTool('relay');
   else if (ev.key === '5') selectTool('dew');
+  else if (ev.key === '6' && sim.doctrines.includes('orbital-salvo')) selectTool('salvo');
   else if (ev.key === 'q' || ev.key === 'Q') sim.setActiveFlight('ALPHA');
   else if (ev.key === 'w' || ev.key === 'W') sim.setActiveFlight('BRAVO');
   else if (ev.key === 'e' || ev.key === 'E') sim.setActiveFlight('CHARLIE');

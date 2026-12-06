@@ -1,7 +1,23 @@
 // ARGOS // OS — Player commands and purchases
 
-import { WORLD, AIRFRAME_CLASSES, RELAY_RETROFITS, TOOLS } from '../config.js';
-import { MAX_UPGRADE_LEVEL, REPAIR, airframeCost, ciwsStats, cyberStats, dewSweepStats, droneMaxAmmo, ewStats, isHijackable, upgradeCost } from '../rules.js';
+import { DOCTRINES, WORLD, AIRFRAME_CLASSES, RELAY_RETROFITS, TOOLS } from '../config.js';
+import {
+  MAX_UPGRADE_LEVEL,
+  REPAIR,
+  airframeCost,
+  ciwsStats,
+  counterBatteryMult,
+  cyberStats,
+  dewSweepStats,
+  droneMaxAmmo,
+  ewStats,
+  hasDoctrine,
+  isHijackable,
+  maxRelaysFor,
+  relayMaxHp,
+  salvoStats,
+  upgradeCost,
+} from '../rules.js';
 import { clamp, dist } from './util.js';
 import { isInCyberRange, findDewPath } from './queries.js';
 import { emit } from './events.js';
@@ -28,8 +44,9 @@ export function retrofitRelay(sim, relayId, retrofitId) {
   relay.retrofits[retrofitId] = true;
 
   if (retrofitId === 'eccm') {
-    relay.maxHp = 130;
-    relay.hp = 130;
+    const maxHp = relayMaxHp(relay.retrofits, sim.doctrines);
+    relay.maxHp = maxHp;
+    relay.hp = maxHp;
   }
 
   emit(sim, 'relay-retrofit', { relay, retrofitId });
@@ -224,8 +241,9 @@ export function commandDeployRelay(sim, x, y) {
     emit(sim, 'denied', { reason: 'overlap' });
     return false;
   }
-  if (sim.relays.length >= WORLD.maxRelays) {
-    emit(sim, 'denied', { reason: 'mesh-cap', max: WORLD.maxRelays });
+  const maxRelays = maxRelaysFor(sim.scenario);
+  if (sim.relays.length >= maxRelays) {
+    emit(sim, 'denied', { reason: 'mesh-cap', max: maxRelays });
     return false;
   }
   sim.req -= tool.cost;
@@ -241,7 +259,7 @@ export function commandAegisDEW(sim, x, y) {
     emit(sim, 'denied');
     return false;
   }
-  const sweep = dewSweepStats(sim.upgrades.dew);
+  const sweep = dewSweepStats(sim.upgrades.dew, sim.doctrines);
   const maxHubRange = sweep.hubRange;
   const maxMirrorRange = sweep.mirrorRange;
 
@@ -252,7 +270,7 @@ export function commandAegisDEW(sim, x, y) {
     if (path) {
       const prio =
         dist(e.x, e.y, x, y) -
-        (e.type === 'missile' ? 160 : e.type === 'carrier' ? 110 : e.type === 'jammer' ? 70 : 0);
+        (e.type === 'missile' ? 160 : e.type === 'carrier' ? 110 : e.type === 'sead' ? 105 : e.type === 'jammer' ? 70 : 0);
       candidates.push({ enemy: e, path, prio });
     }
   }
@@ -266,13 +284,17 @@ export function commandAegisDEW(sim, x, y) {
   sim.bw -= tool.cost;
   sim.toolCooldowns.dew = tool.cooldown;
   const maxShots = sweep.maxShots;
-  const beamDmg = sweep.damage;
+  const baseDmg = sweep.damage;
   const picked = candidates.slice(0, maxShots);
 
   let kills = 0;
   let bounced = 0;
+  const struck = new Set();
   for (const { enemy, path } of picked) {
+    if (!sim.enemies.includes(enemy)) continue;
+    struck.add(enemy);
     if (path.viaRelay) bounced++;
+    const beamDmg = Math.round(baseDmg * counterBatteryMult(enemy.type, sim.doctrines));
     emit(sim, 'dew-beam', { points: path.points, heavy: true, viaRelay: path.viaRelay, lethal: enemy.hp - beamDmg <= 0 });
     enemy.hp -= beamDmg;
     if (enemy.hp <= 0) {
@@ -281,9 +303,91 @@ export function commandAegisDEW(sim, x, y) {
     } else {
       emit(sim, 'dew-damage', { enemy, damage: beamDmg });
     }
+
+    // Split-Aperture Optics doctrine: mirror bounce splits to strike a second nearby track
+    if (sweep.splitOptics && path.viaRelay) {
+      const relay = path.viaRelay;
+      const secondary = sim.enemies
+        .filter((e) => !e.hijacked && !struck.has(e) && dist(e.x, e.y, relay.x, relay.y) <= sweep.splitRange)
+        .sort((a, b) => dist(a.x, a.y, relay.x, relay.y) - dist(b.x, b.y, relay.x, relay.y))[0];
+      if (secondary) {
+        struck.add(secondary);
+        const splitDmg = Math.round(baseDmg * 0.75 * counterBatteryMult(secondary.type, sim.doctrines));
+        const pts = [
+          { x: sim.hub.x, y: sim.hub.y },
+          { x: relay.x, y: relay.y },
+          { x: secondary.x, y: secondary.y },
+        ];
+        emit(sim, 'dew-beam', { points: pts, heavy: true, viaRelay: relay, lethal: secondary.hp - splitDmg <= 0 });
+        secondary.hp -= splitDmg;
+        if (secondary.hp <= 0) {
+          kills++;
+          killEnemy(sim, secondary, 'dew');
+        } else {
+          emit(sim, 'dew-damage', { enemy: secondary, damage: splitDmg });
+        }
+      }
+    }
   }
 
   emit(sim, 'dew-sweep', { hubRange: maxHubRange, locks: picked.length, bounced, kills });
+  return true;
+}
+
+export function commandOrbitalSalvo(sim, x, y) {
+  if (sim.mode !== 'playing') return false;
+  if (!hasDoctrine(sim.doctrines, 'orbital-salvo')) {
+    emit(sim, 'denied', { reason: 'salvo-locked' });
+    return false;
+  }
+  const salvo = salvoStats();
+  if (sim.toolCooldowns.salvo > 0 || sim.req < salvo.cost) {
+    emit(sim, 'denied');
+    return false;
+  }
+  sim.req -= salvo.cost;
+  sim.toolCooldowns.salvo = salvo.cooldown;
+
+  const tx = clamp(x, 40, WORLD.width - 40);
+  const ty = clamp(y, 40, WORLD.height - 40);
+  let hits = 0;
+  let kills = 0;
+  for (const e of [...sim.enemies]) {
+    if (!sim.enemies.includes(e) || e.hijacked) continue;
+    if (dist(e.x, e.y, tx, ty) <= salvo.radius) {
+      hits++;
+      const dmg = Math.round(salvo.damage * counterBatteryMult(e.type, sim.doctrines));
+      e.hp -= dmg;
+      if (e.hp <= 0) {
+        kills++;
+        killEnemy(sim, e, 'dew');
+      }
+    }
+  }
+  emit(sim, 'orbital-salvo', { x: tx, y: ty, radius: salvo.radius, hits, kills });
+  return true;
+}
+
+export function chooseDoctrine(sim, doctrineId) {
+  if (!sim.pendingDoctrine || !sim.pendingDoctrine.choices.includes(doctrineId)) {
+    emit(sim, 'denied');
+    return false;
+  }
+  const def = DOCTRINES.find((d) => d.id === doctrineId);
+  if (!def) return false;
+
+  sim.doctrines.push(doctrineId);
+  sim.pendingDoctrine = null;
+
+  // Immediate side effects for doctrines that modify existing entities
+  if (doctrineId === 'hardened-mesh') {
+    for (const r of sim.relays) {
+      r.maxHp = relayMaxHp(r.retrofits, sim.doctrines);
+      r.hp = Math.min(r.maxHp, r.hp + 40);
+    }
+  }
+
+  emit(sim, 'doctrine-chosen', { doctrine: def });
   return true;
 }
 

@@ -1,5 +1,6 @@
 // ARGOS // OS — Read-only queries over the world state
 
+import { ENEMY_CLASSES } from '../config.js';
 import { dist } from './util.js';
 
 export function getFlight(sim, flightId) {
@@ -98,8 +99,14 @@ export function getNearestRearmNode(sim, x, y) {
 }
 
 export function findDewPath(sim, target, maxHubRange, maxMirrorRange) {
+  const isHigh = ENEMY_CLASSES[target.type]?.altitude === 'high';
+  const tgtElevBonus = isHigh ? 0.72 : 0.1;
+
   const dHub = dist(sim.hub.x, sim.hub.y, target.x, target.y);
-  if (dHub <= maxHubRange) {
+  if (
+    dHub <= maxHubRange &&
+    sim.terrain.hasLineOfSight(sim.hub.x, sim.hub.y, 0.16, target.x, target.y, tgtElevBonus)
+  ) {
     return { points: [{ x: sim.hub.x, y: sim.hub.y }, { x: target.x, y: target.y }], viaRelay: null };
   }
   let bestRelay = null;
@@ -107,7 +114,10 @@ export function findDewPath(sim, target, maxHubRange, maxMirrorRange) {
   for (const r of sim.relays) {
     if (!r.retrofits.mirror) continue;
     const dr = dist(r.x, r.y, target.x, target.y);
-    if (dr <= bestD) {
+    if (
+      dr <= bestD &&
+      sim.terrain.hasLineOfSight(r.x, r.y, 0.16, target.x, target.y, tgtElevBonus)
+    ) {
       bestD = dr;
       bestRelay = r;
     }

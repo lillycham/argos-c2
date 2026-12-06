@@ -348,7 +348,8 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 10px;
+  flex-shrink: 0;
+  padding: 6px 10px;
   background: var(--surface-alt);
   border-bottom: 1px solid var(--border);
   font-size: 9.5px;
@@ -397,9 +398,9 @@ html, body {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1.5px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 5.5px 10px;
   text-align: left;
   background: var(--surface);
   border: none;
@@ -1233,8 +1234,61 @@ html, body {
 
 .scenario-grid {
   display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 9px;
+}
+
+.modal-doctrine {
+  width: min(680px, 100%);
+}
+
+.doctrine-grid {
+  display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
+}
+
+.doctrine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 13px;
+  text-align: left;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 90ms ease, border-color 90ms ease;
+}
+
+.doctrine-card:hover {
+  background: var(--friendly-soft);
+  border-color: var(--friendly);
+}
+
+.doc-head {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ink-muted);
+}
+
+.doc-tag {
+  font-weight: 700;
+  color: var(--friendly);
+}
+
+.doc-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.doc-desc {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  line-height: 1.4;
 }
 
 .scenario-card {

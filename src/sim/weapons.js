@@ -1,6 +1,6 @@
 // ARGOS // OS — EW fields, cyber worms, missiles and hub CIWS
 
-import { ciwsStats, cyberStats, isHijackable } from '../rules.js';
+import { ciwsStats, counterBatteryMult, cyberStats, isHijackable } from '../rules.js';
 import { dist, angleDiff } from './util.js';
 import { findDewPath } from './queries.js';
 import { emit } from './events.js';
@@ -32,7 +32,7 @@ export function updateCyberOps(sim, dt) {
     op.progress += dt / op.duration;
     if (op.progress < 1) continue;
 
-    const cyber = cyberStats(sim.upgrades.cyber);
+    const cyber = cyberStats(sim.upgrades.cyber, sim.doctrines);
     const flipUnit = (e) => {
       e.hijacked = true;
       e.hijackTimer = cyber.hijackDuration;
@@ -78,14 +78,18 @@ export function updateCyberOps(sim, dt) {
       }
     }
 
-    // GPS Spoof Beacon: pulls nearby un-hijacked LM/SWARM off Hub heading
+    // GPS Spoof Beacon: pulls nearby un-hijacked LM/SWARM (and STRIKE-M with Deep Spoof) off Hub heading
     let spoofedCount = 0;
     for (const comp of flippedList) {
       for (const other of sim.enemies) {
         if (other.hijacked || other.spoofTimer > 0) continue;
-        if ((other.type === 'lm' || other.type === 'swarm') && dist(comp.x, comp.y, other.x, other.y) <= 125) {
-          other.spoofTimer = 4.6;
-          // Veer away from hub along tangential/outward vector
+        const spoofable =
+          other.type === 'lm' ||
+          other.type === 'swarm' ||
+          other.type === 'sead' ||
+          (cyber.spoofsMissiles && other.type === 'missile');
+        if (spoofable && dist(comp.x, comp.y, other.x, other.y) <= 135) {
+          other.spoofTimer = cyber.spoofDuration;
           const away = Math.atan2(other.y - sim.hub.y, other.x - sim.hub.x);
           other.spoofAngle = away + (sim.rng.next() < 0.5 ? 0.55 : -0.55);
           spoofedCount++;
@@ -158,8 +162,9 @@ export function updateProjectiles(sim, dt) {
     if (p.trail.length > 9) p.trail.shift();
 
     if (tgt && dist(p.x, p.y, tgt.x, tgt.y) <= tgt.radius + 9) {
-      tgt.hp -= p.damage;
-      emit(sim, 'strike', { target: tgt, damage: p.damage, weapon: 'missile', lethal: tgt.hp <= 0 });
+      const hitDmg = Math.round(p.damage * counterBatteryMult(tgt.type, sim.doctrines));
+      tgt.hp -= hitDmg;
+      emit(sim, 'strike', { target: tgt, damage: hitDmg, weapon: 'missile', lethal: tgt.hp <= 0 });
       if (tgt.hp <= 0) killEnemy(sim, tgt, 'intercept');
       sim.projectiles.splice(i, 1);
     }
@@ -171,7 +176,7 @@ export function updateHubDEW(sim, dt) {
     sim.hub.dewCooldown = Math.max(0, sim.hub.dewCooldown - dt);
     return;
   }
-  const ciws = ciwsStats(sim.upgrades.dew);
+  const ciws = ciwsStats(sim.upgrades.dew, sim.doctrines);
   const hubRange = ciws.hubRange;
   const mirrorRange = ciws.mirrorRange;
 
@@ -182,7 +187,7 @@ export function updateHubDEW(sim, dt) {
     if (!path) continue;
     const prio =
       dist(e.x, e.y, sim.hub.x, sim.hub.y) -
-      (e.type === 'missile' ? 240 : path.viaRelay ? -40 : 0);
+      (e.type === 'missile' ? 240 : e.type === 'sead' ? 140 : path.viaRelay ? -40 : 0);
     candidates.push({ enemy: e, path, prio });
   }
   candidates.sort((a, b) => a.prio - b.prio);
@@ -190,9 +195,28 @@ export function updateHubDEW(sim, dt) {
   if (candidates.length === 0) return;
 
   const { enemy: target, path } = candidates[0];
-  const dmg = ciws.damage;
+  const dmg = Math.round(ciws.damage * counterBatteryMult(target.type, sim.doctrines));
   emit(sim, 'dew-beam', { points: path.points, heavy: false, viaRelay: path.viaRelay, lethal: target.hp - dmg <= 0 });
   target.hp -= dmg;
   sim.hub.dewCooldown = ciws.cooldown;
   if (target.hp <= 0) killEnemy(sim, target, 'dew');
+
+  // Split-Aperture Optics doctrine: mirror bounce splits to hit a second nearby target
+  if (ciws.splitOptics && path.viaRelay) {
+    const relay = path.viaRelay;
+    const secondary = sim.enemies
+      .filter((e) => !e.hijacked && e !== target && dist(e.x, e.y, relay.x, relay.y) <= ciws.splitRange)
+      .sort((a, b) => dist(a.x, a.y, relay.x, relay.y) - dist(b.x, b.y, relay.x, relay.y))[0];
+    if (secondary) {
+      const splitDmg = Math.round(ciws.damage * 0.75 * counterBatteryMult(secondary.type, sim.doctrines));
+      const pts = [
+        { x: sim.hub.x, y: sim.hub.y },
+        { x: relay.x, y: relay.y },
+        { x: secondary.x, y: secondary.y },
+      ];
+      emit(sim, 'dew-beam', { points: pts, heavy: false, viaRelay: relay, lethal: secondary.hp - splitDmg <= 0 });
+      secondary.hp -= splitDmg;
+      if (secondary.hp <= 0) killEnemy(sim, secondary, 'dew');
+    }
+  }
 }
