@@ -20,6 +20,10 @@ Or enter the development shell and serve the directory directly:
 nix develop -c python3 -m http.server 4173 --bind 127.0.0.1
 ```
 
+## Replays
+
+The simulation advances in fixed steps of 1/120 s of game time, and all game randomness comes from one seeded generator. A scenario, a seed and the timed player inputs fix a whole operation. In the browser console, `__ARGOS__.replay()` returns the current operation as JSON. `runReplay` in `src/sim/recording.js` plays it back.
+
 ## Benchmark
 
 ```sh

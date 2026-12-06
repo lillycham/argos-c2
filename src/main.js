@@ -3,6 +3,7 @@
 import { SCENARIOS, TOOLS, WORLD } from './config.js';
 import { TacticalAudio } from './audio.js';
 import { FIXED_DT, Simulation } from './sim/index.js';
+import { ReplayRecorder } from './sim/recording.js';
 import { EffectsLayer } from './fx.js';
 import { TacticalRenderer } from './renderer.js';
 import { HudController } from './hud.js';
@@ -11,6 +12,8 @@ import { PerfMeter } from './perf.js';
 const audio = new TacticalAudio();
 const fx = new EffectsLayer();
 const sim = new Simulation({ listeners: [fx.handle, (ev) => audio.onSimEvent(ev)] });
+// Records each operation; __ARGOS__.replay() returns it as JSON for bug reports and tests.
+const recorder = new ReplayRecorder(sim);
 const canvas = document.getElementById('tactical-canvas');
 const viewport = document.getElementById('viewport');
 const renderer = new TacticalRenderer(canvas, document.getElementById('static-canvas'));
@@ -337,4 +340,4 @@ function frame(now) {
 hud.sync(uiState);
 requestAnimationFrame(frame);
 
-window.__ARGOS__ = { sim, fx, renderer, hud, perf, setTheme, SCENARIOS };
+window.__ARGOS__ = { sim, fx, renderer, hud, perf, setTheme, SCENARIOS, replay: () => recorder.toJSON() };
