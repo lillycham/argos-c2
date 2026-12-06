@@ -43,7 +43,11 @@ test('worm targets by zero-day level', () => {
 
 test('DEW ranges', () => {
   assert.equal(dewSweepStats(1).hubRange, 260);
-  assert.equal(dewSweepStats(1).mirrorRange, 250);
+  for (const lvl of [1, 3, 5]) {
+    assert.equal(dewSweepStats(lvl).mirrorRange, ciwsStats(lvl).mirrorRange, 'sweep and CIWS share the mirror range');
+  }
+  assert.equal(dewSweepStats(1).mirrorRange, 180);
+  assert.equal(dewSweepStats(5).mirrorRange, 180 + 4 * 24);
   assert.equal(ciwsStats(1).hubRange, 185);
   assert.equal(ciwsStats(1).mirrorRange, 180);
 });

@@ -214,8 +214,8 @@ export const RELAY_RETROFITS = {
     tag: 'OPT',
     name: 'OPTICAL MIRROR',
     cost: 85,
-    bounceRange: 250,
-    desc: 'Bounces Hub Aegis DEW lasers up to 250m from this relay.',
+    bounceRange: 180,
+    desc: 'Bounces Hub Aegis DEW lasers up to 180m from this relay.',
   },
   farp: {
     id: 'farp',

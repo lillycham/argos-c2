@@ -93,23 +93,28 @@ export function canHijack(type, cyberLvl) {
 
 // ---- Aegis DEW (upgrades.dew) ----
 
+// How far past an Optical-Mirror relay a beam reaches. The sweep and the CIWS share it.
+export function mirrorBounceRange(dewLvl) {
+  return RELAY_RETROFITS.mirror.bounceRange + (dewLvl - 1) * 24;
+}
+
 // Player-fired sweep (tool 5).
 export function dewSweepStats(dewLvl) {
   const l = dewLvl - 1;
   return {
     hubRange: TOOL_DEW.radius + l * 32,
-    mirrorRange: RELAY_RETROFITS.mirror.bounceRange + l * 26,
+    mirrorRange: mirrorBounceRange(dewLvl),
     maxShots: 3 + dewLvl,
     damage: 36 + l * 14,
   };
 }
 
-// Passive hub CIWS. Its mirror range is shorter than the sweep's (180 vs 250 at Lv.1).
+// Passive hub CIWS.
 export function ciwsStats(dewLvl) {
   const l = dewLvl - 1;
   return {
     hubRange: 185 + l * 26,
-    mirrorRange: 180 + l * 24,
+    mirrorRange: mirrorBounceRange(dewLvl),
     damage: 20 + l * 9,
     cooldown: Math.max(0.58, 1.9 - l * 0.34),
   };
