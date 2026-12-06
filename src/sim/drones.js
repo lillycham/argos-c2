@@ -106,8 +106,8 @@ export function updateDrones(sim, dt) {
       d.heading += angleDiff(d.heading, toPad) * Math.min(1, dt * turnGain * 1.2);
       d.vx = Math.cos(d.heading) * maxSpeed * 1.15;
       d.vy = Math.sin(d.heading) * maxSpeed * 1.15;
-      d.x += d.vx * dt;
-      d.y += d.vy * dt;
+      d.x = clamp(d.x + d.vx * dt, 18, WORLD.width - 18);
+      d.y = clamp(d.y + d.vy * dt, 18, WORLD.height - 18);
       recordTrail(d, dt, 14);
       if (dist(d.x, d.y, pad.x, pad.y) < 20) {
         d.state = 'REARM';
